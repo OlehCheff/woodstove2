@@ -576,10 +576,12 @@ export const PhysicsModel = {
       warnings.push({ level: 'warn', code: 'SECONDARY_INTAKE_LOW', message: `Повзун нижнього входу secondary ${round(secondaryPct, 0)} % < ${INTAKE_MIN_STOP_PCT} %: вторинне горіння задихається (дим, креозот). На печі поставте механічний упор ${INTAKE_MIN_STOP_PCT} %.` });
     if (catalystEnabled && !catalystActive)
       warnings.push({ level: 'info', code: 'CATALYST_COLD', message: `Каталізатор не прогрітий (${round(combustionTempC, 0)}°C < ${round(catalystLightoffC, 0)}°C) — байпас відкрито.` });
-    // Норма патрубка печі ~0.4 м; довша горизонталь збирає сажу, гасить тягу
-    // й вимагає більших відступів до горючих (NFPA 211 — 457 мм).
+    // Практична рекомендація для патрубка печі ~0.4 м (CONNECTOR_MAX_CM): довша
+    // горизонталь гірше тягне й збирає сажу. Це НЕ вимога норми; відступи до
+    // горючих модель не рахує — вони за чинними пожежними та будівельними нормами.
+    // Текст дзеркалить WARN_TXT.uk.CONNECTOR_LONG (i18n.js); збіг перевіряє тест.
     if (roomPipeM > 0 && connectorM > CONNECTOR_MAX_CM / 100)
-      warnings.push({ level: 'warn', code: 'CONNECTOR_LONG', message: `Горизонтальний патрубок ${round(connectorM * 100, 0)} см > ${CONNECTOR_MAX_CM} см: сажа, втрата тяги, більший відступ до горючих.` });
+      warnings.push({ level: 'warn', code: 'CONNECTOR_LONG', message: `Горизонтальний патрубок ${round(connectorM * 100, 0)} см довший за практичну рекомендацію ~${CONNECTOR_MAX_CM} см: гірша тяга, більше сажі. Відступи до горючого — за чинними пожежними та будівельними нормами.` });
 
     return {
       version: 5,

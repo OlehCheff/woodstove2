@@ -8,6 +8,7 @@ import {
   DESIGN_TEMP_C, FIT_MM, gapPerSideMm, filletA, stitch, weldSymbolSVG, ceilTo,
 } from './production.js';
 import { PROD_TXT, STR } from './i18n.js';
+import { safetyShortLines, safetyDxfNote } from './safety.js';
 import { BLANK_ALLOWANCE, BLANK_ALLOWANCE_PCT } from './thresholds.js';
 
 const round = (v, d = 1) => Math.round(v * 10 ** d) / 10 ** d;
@@ -445,8 +446,8 @@ export function buildBOM(cfg, physicsResult = null, lang = 'uk') {
     add('Димохід Ø' + cfg.chimney.diameterCm + ' см', 1, Math.PI * chimR * 2, riserLen, 0.3, 'сталь 3 мм', 'розгортка', 'tube', Math.PI * chimR * 2);
     add('Комір заднього виходу', 1, Math.PI * collarR * 2, steelCm * 2.2, 0.4, 'сталь', '', 'tube');
     const connNote = lang === 'en'
-      ? `Ø${cfg.chimney.diameterCm} cm, slope ≥2% up towards the tee`
-      : `Ø${cfg.chimney.diameterCm} см, ухил ≥2% угору до трійника`;
+      ? `Ø${cfg.chimney.diameterCm} cm, slope up towards the tee (practical recommendation, about 2%)`
+      : `Ø${cfg.chimney.diameterCm} см, ухил угору до трійника (практична рекомендація, близько 2%)`;
     add('Горизонтальний патрубок', 1, Math.PI * chimR * 2, rl.connectorCm, 0.3, 'сталь 3 мм', connNote, 'tube', Math.PI * chimR * 2);
     const teeNote = lang === 'en'
       ? `Ø${cfg.chimney.diameterCm} cm, cleanout cap at the bottom`
@@ -461,8 +462,8 @@ export function buildBOM(cfg, physicsResult = null, lang = 'uk') {
     const pipeDev = Math.PI * chimR * 2;
     add('Димохід Ø' + cfg.chimney.diameterCm + ' см — підйом', 1, pipeDev, wallRiseCm, 0.3, 'сталь 3 мм', 'розгортка', 'tube', pipeDev);
     const runNote = lang === 'en'
-      ? `Ø${cfg.chimney.diameterCm} cm, slope ≥2% up towards the wall`
-      : `Ø${cfg.chimney.diameterCm} см, ухил ≥2% угору до стіни`;
+      ? `Ø${cfg.chimney.diameterCm} cm, slope up towards the wall (practical recommendation, about 2%)`
+      : `Ø${cfg.chimney.diameterCm} см, ухил угору до стіни (практична рекомендація, близько 2%)`;
     add('Горизонталь до стінного димоходу', 1, pipeDev, runCm, 0.3, 'сталь 3 мм', runNote, 'tube', pipeDev);
     add('Димохід Ø' + cfg.chimney.diameterCm + ' см — вертикаль', 1, pipeDev, Math.max(10, cfg.chimney.heightCm - wallRiseCm), 0.3, 'сталь 3 мм', 'розгортка', 'tube', pipeDev);
     add('Коліно 90°', 2, cfg.chimney.diameterCm, cfg.chimney.diameterCm * 1.3, 0.3, 'сталь', `Ø${cfg.chimney.diameterCm}`, 'purchased');
@@ -569,6 +570,8 @@ export function bomToCsv(bom, lang = 'uk') {
 
 // DXF R12 (LINE + TEXT) — розкладка плоских деталей для плазми/лазера.
 // Одиниці — мм (1 см = 10 мм). Одна деталь = прямокутник + маркування.
+// Нотатка безпеки (js/safety.js): ASCII-коментар групи 999 на початку файлу + TEXT на окремому шарі NOTE. Кирилиці
+// в DXF немає навмисно: R12 не знає UTF-8, а кодової сторінки у файлі немає. Параметр lang на DXF не впливає.
 export function buildDXF(cfg, lang = 'uk') {
   const bom = buildBOM(cfg, null, lang);
   const flat = bom.parts.filter(p => METAL_RX.test(p.mat) && (p.kind === 'sheet' || p.kind === 'bar' || p.kind === 'tube'));
@@ -579,9 +582,14 @@ export function buildDXF(cfg, lang = 'uk') {
   const line = (x1, y1, x2, y2) => {
     out.push('0', 'LINE', '8', 'CUT', '10', x1.toFixed(2), '20', y1.toFixed(2), '11', x2.toFixed(2), '21', y2.toFixed(2));
   };
-  const text = (tx, ty, h, s) => {
-    out.push('0', 'TEXT', '8', 'MARK', '10', tx.toFixed(2), '20', ty.toFixed(2), '40', h.toFixed(2), '1', s);
+  const text = (tx, ty, h, s, layer = 'MARK') => {
+    out.push('0', 'TEXT', '8', layer, '10', tx.toFixed(2), '20', ty.toFixed(2), '40', h.toFixed(2), '1', s);
   };
+  // Мітка під початком координат (y < 0): розкладка деталей починається з y = 20 і йде вгору, тож мітка лежить поза
+  // листом і поза контурами деталей, не зсуває розкладку й не потрапляє під різ. Шар NOTE окремий від CUT і MARK
+  // (маркування деталей): його можна вимкнути, не чіпаючи різу.
+  const note = safetyDxfNote();
+  text(20, -30, 10, note, 'NOTE');
   for (const p of flat) {
     const pw = p.wCm * 10, ph = p.hCm * 10;
     for (let i = 0; i < p.qty; i++) {
@@ -594,7 +602,7 @@ export function buildDXF(cfg, lang = 'uk') {
       rowH = Math.max(rowH, ph);
     }
   }
-  return ['0', 'SECTION', '2', 'ENTITIES', ...out, '0', 'ENDSEC', '0', 'EOF'].join('\n');
+  return ['999', note, '0', 'SECTION', '2', 'ENTITIES', ...out, '0', 'ENDSEC', '0', 'EOF'].join('\n');
 }
 
 // Технічне креслення у SVG: front/side/top. Підлога — внизу (Y інвертований коректно).
@@ -782,7 +790,19 @@ export function buildDrawingSVG(cfg, lang = 'uk') {
     <text x="${margin}" y="${tbY + 32}" font-size="9" fill="#555">${tx.tb.steel} ${steelMm} mm · ${tx.tb.mass} ${massKg} kg · ${tx.tb.scale} · ${tx.tb.date} ${new Date().toLocaleDateString()}</text>
     <text x="${margin}" y="${tbY + 48}" font-size="9.5" font-style="italic" fill="#8a4b00">${esc((STR[lang] || STR.uk).transitionDisclaimerShort)}</text>
   `;
-  const totalH = tbY + 60;
+  // ---- ФУТЕР БЕЗПЕКИ (js/safety.js): короткий рядок «оцінка, не сертифікація» мовою lang під штампом ----
+  // <text> у SVG не переноситься сам, тож рядок розбито наперед за СТАЛОЮ кількістю символів (не за totalW): число
+  // рядків не залежить від конфігу, і полотно росте лише від самого креслення (рівно 3 px/см патрубка). Футер стоїть
+  // НИЖЧЕ штампа й розширює viewBox донизу, тому не накладається на креслення; кожен рядок екранований (esc).
+  const safetyLines = safetyShortLines(lang);
+  const safetyY0 = tbY + 76;
+  const safetyFooter = `
+    <g id="safety-footer">
+      <line x1="${margin}" y1="${tbY + 62}" x2="${totalW - margin}" y2="${tbY + 62}" stroke="#c9a66b" stroke-width="0.8"/>
+      ${safetyLines.map((ln, i) => `<text x="${margin}" y="${safetyY0 + i * 13}" font-size="9.5" font-weight="bold" fill="#8a4b00">${esc(ln)}</text>`).join('\n      ')}
+    </g>
+  `;
+  const totalH = safetyY0 + (safetyLines.length - 1) * 13 + 14;
 
   const title = lang === 'en' ? 'Woodstove 2 — technical drawing (cm)' : 'Woodstove 2 — технічне креслення (см)';
   const sub = lang === 'en'
@@ -807,5 +827,6 @@ export function buildDrawingSVG(cfg, lang = 'uk') {
     <text x="${panelX}" y="${notesTop}" font-size="11" font-weight="bold" fill="#172033">${tx.notesTitle}</text>
     ${notesSvg}
     ${titleBlock}
+    ${safetyFooter}
   </svg>`;
 }

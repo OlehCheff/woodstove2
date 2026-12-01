@@ -1,5 +1,18 @@
 import { BLANK_ALLOWANCE_PCT, EFFICIENCY_LOW_PCT, CREOSOTE_WARN_C, CONNECTOR_MAX_CM, STEEL_THIN_MM, PHI_BAND_MIN, PHI_BAND_MAX, PHI_RICH_WARN, PHI_LEAN_INFO, PHI_TARGET } from './thresholds.js';
 import { INTAKE_MIN_STOP_PCT } from './config.js';
+
+// Формула «розрахункове значення, у реальності коливається (вологість дров, тяга, погода)» — ЄДИНЕ джерело всіх позначок
+// «розрахунок» (фаза 3, кластер L): підказка calcNote (під KPI поруч із ККД, під температурами в блоці Expert, під
+// таблицею порівняння й друку) і текст CREOSOTE_RISK беруть її звідси. Без цифр (числа в текстах — лише з порогів).
+// Вологість у моделі є, але T виходу газів із нею навіть росте (REPORT §10): тому текст каже лише «у реальності коливається»
+// і не обіцяє, що модель відтворює вплив вологості, тяги чи погоди на креозот.
+const CALC_PHRASE = {
+  uk: 'розрахункове значення, у реальності коливається (вологість дров, тяга, погода)',
+  en: 'calculated value; in reality it fluctuates (wood moisture, draft, weather)',
+};
+// Те саме реченням: з великої літери й крапкою (окремий рядок підказки; у текстах попереджень — друге речення).
+const calcSentence = (lang) => `${CALC_PHRASE[lang].charAt(0).toUpperCase()}${CALC_PHRASE[lang].slice(1)}.`;
+
 // UA/EN словник для живця. За замовчуванням 'uk', ?lang=en примусово вмикає EN.
 export const LANG_KEY = 'woodstove2Lang';
 export function getLang() {
@@ -19,7 +32,9 @@ export const STR = {
     subtitle: '1 од. = 1 см · внутрішня геометрія підбирається автоматично під макс. ККД · мінімум 30 см',
     tourBtn: 'Тур', tourTitle: 'Тур по Woodstove 2', tourClose: 'Зрозуміло',
     secMode: 'Режим роботи / вид', lblMode: 'Режим', lblView: 'Вид',
-    showFirebrick: 'Шамот', showBaffle: 'Бафль', showAirChannels: 'Повітряні канали', showChimney: 'Димохід', sectionView: 'Переріз (розріз)', showGrid: 'Сітка / осі', thermalZones: 'Температурні зони',
+    showFirebrick: 'Шамот', showBaffle: 'Бафль', showAirChannels: 'Повітряні канали', showChimney: 'Димохід', sectionView: 'Переріз (розріз)', showGrid: 'Сітка / осі', thermalZones: 'Температурні зони (кольори — модельна оцінка)',
+    // Легенда 3D-зон: показується лише при увімкненому чекбоксі. Кольори й шкали не змінювались: це текст, а не поведінка.
+    thermalZonesHint: 'Колір зон — модельна оцінка, не вимір; шкала в кожної зони своя, тож однаковий колір не означає однакову температуру. Топка — T газу в зоні допалювання; над бафлем — T газу на виході бафля (проміжна оцінка); димохід — T газу за теплообмінними ходами печі, а не в самій трубі.',
      secDims: 'Габарити', w: 'Ширина', d: 'Глибина', hBody: 'Висота корпусу', legs: 'Ніжки',
      bodyH: 'H корпусу', legsH: 'Ніжки', totalH: 'H загальна',
     secMat: 'Матеріали / кольори (Issue #2)', steel: 'Сталь', brickT: 'Шамот',
@@ -33,13 +48,15 @@ export const STR = {
     connectorLength: 'Горизонтальний патрубок', outletRecommended: 'Рекомендовано',
     roomPipeGain: 'Тепло патрубка в кімнату',
     washAsSecondary: 'Air-wash як вторинне повітря', tertiaryEnabled: 'Третинне повітря (tertiary)', tertiaryHoles: 'Отворів tertiary', catalystEnabled: 'Каталізатор (honeycomb)', catalystLightoff: 'Поріг займання каталізатора — фіксована оцінка (не регулюється): температура зони горіння в моделі завжди вища за нього, тож на результат він не впливає',
-    secStatus: 'Вторинне горіння', secActive: 'активне', secInactive: 'не активне', equivRatio: 'Надлишок повітря Φ', exitFlueTemp: 'T димових газів (вихід)', tertiaryAreaLbl: 'Площа tertiary',
+    secStatus: 'Вторинне горіння', secActive: 'активне', secInactive: 'не активне', equivRatio: 'Надлишок повітря Φ', exitFlueTemp: 'T газу на виході з димоходу — модельна оцінка', tertiaryAreaLbl: 'Площа tertiary',
     bottomIntake: 'Нижній вхід secondary (повзун спереду)',
     intakeAreaLbl: 'Нижній вхід: відкрито / повна', intakePathLbl: 'Secondary: шлях (послідовно)',
     intakeNote: `Повзун нижнього входу = слайдер «Secondary повітря». Відсоток повзуна — це ПОЛОЖЕННЯ, а не частка витрати: щілина й отвори стоять послідовно (опір ∝ 1/A²). λ рахується з ВІДНОСНОЇ відкритості входів (частка площі від повністю відкритої цієї ж печі), а не з абсолютного балансу повітря. Частки відкритої площі primary / secondary / air-wash: для WS-6 у medium ≈ 13 / 8 / 79 %, на інших печах і режимах вони інші (по серії 8–16 / 2–36 / 55–86 %). Φ (λ) рухає в основному air-wash, а secondary майже не рухає λ. Потужність (швидкість горіння) задає повітря до ложа палива: головний важіль — primary (10→95 % ≈ ×3.7 на WS-6 у medium), air-wash діє помірно (≈ ×1.3), secondary на потужність майже не впливає; тож «Авто в зону» крутить переважно air-wash і тримає швидкість горіння — крім режиму «на ніч»: він задуманий багатим (Φ ≈ 0.6), і щоб потрапити в зону 0.4–0.5, його потужність зростає приблизно в 1.5–1.7 раза (оцінка моделі з підібраними вагами, не вимір). Механічний упор на печі — ${INTAKE_MIN_STOP_PCT} %.`,
     doorW: 'Ширина дверцят', doorH: 'Висота дверцят',
-     secPhys: 'Фізика v5', kEff: 'Корисний ККД', kKw: 'Потужність', kBurn: 'Горіння', kDraft: 'Тяга / топка',
-    noIssues: 'Проблем не виявлено.',
+     secPhys: 'Розрахунок (модельна оцінка)', kEff: 'Корисний ККД (розрахунок)', kKw: 'Потужність', kBurn: 'Горіння', kDraft: 'Тяга / топка',
+    // Підказка «розрахункове значення, у реальності коливається (…)»: одна на екран, друк і порівняння (джерело — CALC_PHRASE).
+    calcNote: calcSentence('uk'),
+    noIssues: 'Застосунок не виявив проблем (це не гарантія безпеки).',
     secCam: 'Камера', fov: 'FOV', dist: 'Дистанція', focusY: 'Фокус Y',
     openDoor: 'Відкрити дверця', closeDoor: 'Закрити дверця', explode: 'Explode', assemble: 'Зібрати', reset: 'Скинути',
     unitCm: 'см', unitMm: 'мм', unitH: 'год', unitPa: 'Па', unitL: 'л', unitKw: 'кВт', unitKwh: 'кВт·год', unitKg: 'кг', unitM3: 'м³', unitM2: 'м²', unitM: 'м',
@@ -49,14 +66,18 @@ export const STR = {
     presetWs6: 'WS-6 · ~5.5 кВт', presetWs7: 'WS-7 · ~7.5 кВт', presetWs8: 'WS-8 · ~10 кВт', presetWs9: 'WS-9 · ~14 кВт', presetWs10: 'WS-10 · ~18 кВт',
     share: 'Поділитися', copied: 'Посилання скопійовано', compare: 'Порівняння', saveCompare: 'Запамʼятати для порівняння',
     clearCompare: 'Очистити порівняння', screenshot: 'Знімок', printPdf: 'Друк / PDF',
-    secValidation: 'Перевірка конфігурації', validConfig: 'Конфігурація коректна',
+    secSafety: 'Монтаж і безпека',
+    secValidation: 'Перевірка конфігурації', validConfig: 'Конфігурація пройшла перевірки застосунку (це не гарантія безпеки)',
     validConfigNotes: 'Помилок немає, але є зауваження — див. нижче та «Проблеми».', validConfigDanger: 'Є критичні проблеми — див. «Проблеми».', validConfigErrors: 'Конфігурація має помилки — див. нижче.', noPhysicsWarnings: 'Фізичних попереджень немає (див. перевірку конфігурації).',
     compareTitle: 'Порівняння конфігурацій', compareSaved: 'Запамʼятана', compareCurrent: 'Поточна', compareNone: 'Спочатку запамʼятайте конфігурацію.',
-    metricPower: 'Потужність', metricEfficiency: 'ККД', metricBurn: 'Горіння', metricDraft: 'Тяга', metricWidth: 'Ширина', metricDepth: 'Глибина', metricHeight: 'Висота',
-    secFlow: 'Expert: airflow / потоки', flowVisible: 'Показувати потоки', flowAnimated: 'Анімувати потоки', flowAero: 'Аеродинаміка (рух повітря)',
+    metricPower: 'Потужність', metricEfficiency: 'ККД (розрахунок)', metricBurn: 'Горіння', metricDraft: 'Тяга', metricWidth: 'Ширина', metricDepth: 'Глибина', metricHeight: 'Висота',
+    secFlow: 'Expert: потоки й температури (модельна оцінка)', flowVisible: 'Показувати потоки', flowAnimated: 'Анімувати потоки', flowAero: 'Аеродинаміка (рух повітря)',
      secTest: 'Test Burn / тестове горіння', moisture: 'Вологість дров (вся модель)', load: 'Маса закладки', measuredBurn: 'Фактичне горіння', usefulHeat: 'Виміряне корисне тепло',
      woodSpecies: 'Порода дров', spBirch: 'Береза', spOak: 'Дуб', spPine: 'Сосна', spSpruce: 'Ялина', spAlder: 'Вільха',
-    flueTemp: 'Температура димоходу', stoveTemp: 'Температура верху', glassTemp: 'Температура скла', smokeOpacity: 'Видимість диму (3D)', smokeShort: 'дим',
+    // Три виміри Test Burn: підпис каже, чий це вимір і що в модель він НЕ входить (реєстр: js/temperatures.js, USER_TEMPS).
+    flueTemp: 'T димоходу — ваш вимір, у модель не входить', stoveTemp: 'T верху печі — ваш вимір, у модель не входить', glassTemp: 'T скла — ваш вимір, у модель не входить',
+    tbYourReadings: 'Ваші виміри (не в моделі)', tbExampleReadings: 'Початкові значення (приклад, не ваші виміри)', tbShortFlue: 'димохід', tbShortTop: 'верх', tbShortGlass: 'скло',
+    smokeOpacity: 'Видимість диму (3D)', smokeShort: 'дим',
      saveTest: 'Зберегти тест', modelBurnHours: 'модельний час горіння', moistureHint: 'Вологість дров — параметр усієї моделі, не лише Test Burn: вона змінює ККД, потужність, температуру допалювання, час горіння і попередження в усіх показниках.', testSaveBlocked: 'Тест не збережено: віддача перевищує енергію палива - перевірте ввід.', predicted: 'Прогноз', measured: 'Виміряно', error: 'Відхилення від моделі', fuelInput: 'Хімічна потужність палива', needUsefulHeat: 'Введіть корисне тепло для незалежного вимірювання',
      exportCsv: 'Журнал CSV ⤓', clearLog: 'Очистити журнал', noTestsYet: 'Журнал тестів порожній.',
      exportBom: 'BOM CSV ⤓', exportDrawing: 'Креслення SVG ⤓', exportDxf: 'Розгортка DXF ⤓',
@@ -121,12 +142,16 @@ export const STR = {
      phiLeanSoft: `Φ трохи нижче цільової зони (${PHI_BAND_MIN}–${PHI_BAND_MAX}), але вище порога ${PHI_LEAN_INFO}: з боку Φ попереджень немає.`,
      phiModeOpen: `Φ < ${PHI_LEAN_INFO}: розпал навмисно відкриває всі входи навстіж — це очікувано, попередження немає.`,
      phiLean: `↓ Φ < ${PHI_LEAN_INFO} — забагато повітря (димлення малоймовірне, але зона охолоджується). Зменш air-wash (потужність зміниться помірно); primary знизить і потужність.`,
-    secondaryArea: 'Площа secondary', secondaryVelocity: 'Швидкість secondary', secondaryPreheat: 'Підігрів secondary',
-     airwashArea: 'Площа air-wash', airwashVelocity: 'Швидкість air-wash', airwashPreheat: 'Підігрів air-wash',
-     combustionTemp: 'Температура допалювання', flueModelTemp: 'Розрахункова температура димоходу', gasResidence: 'Час газів у каналі', flueLoss: 'Втрати через димохід', thermalEff: 'Допалювання → корисний ККД',
+    // Температури блоку Expert: роль + місце в тракті + джерело («модельна оцінка»). Реєстр: js/temperatures.js (MODEL_TEMPS).
+    // Перші два — T ПОВІТРЯ після підігріву в каналі (абсолютна, а не приріст); решта — T ГАЗУ в різних точках його шляху.
+    secondaryArea: 'Площа secondary', secondaryVelocity: 'Швидкість secondary', secondaryPreheat: 'T повітря secondary після підігріву — модельна оцінка',
+     airwashArea: 'Площа air-wash', airwashVelocity: 'Швидкість air-wash', airwashPreheat: 'T повітря air-wash після підігріву — модельна оцінка',
+     combustionTemp: 'T газу в зоні допалювання — модельна оцінка', flueModelTemp: 'T газу за теплообмінними ходами печі (до патрубка) — модельна оцінка', stackGas: 'T газу на вході в димохід — модельна оцінка',
+     gasResidence: 'Час газів у каналі', flueLoss: 'Втрати через димохід', thermalEff: 'ККД допалювання → корисний ККД (розрахунок)',
+     tempChainHint: 'Температури газу — модельні оцінки для різних точок його шляху, а не один виміряний профіль: їх обчислюють окремо, тож між сусідніми значеннями може бути стрибок. T допалювання й T за теплообмінними ходами задають ККД і «Втрати через димохід», T на вході в димохід — тягу, T на виході — ризик креозоту. Ваші виміри (Test Burn) у модель не входять.',
     doorHinge: 'Петля дверцят', hingeLeft: 'Ліва сторона', hingeRight: 'Права сторона',
     loadAuto: 'Авто від топки', loadManual: 'Ручне значення', recommendedLoad: 'Рекомендована закладка', maxLoad: 'Максимальна закладка',
-    tbRefTempsHint: 'Температури димоходу, верху й скла — довідкові: у розрахунок і журнал не входять (використовується лише перевірка «скло не гарячіше за верх»).', smokeHint: 'Лише 3D-візуалізація: видимість диму в моделі (0% — дим вимкнено, 100% — густий). На розрахунок не впливає, це не лабораторний PM/CO вимір.',
+    tbRefTempsHint: 'Три температури вище — ваші власні виміри для довідки: у розрахунок моделі й у CSV журналу вони не входять (лише зберігаються разом із налаштуваннями печі). Використовується тільки перевірка «скло не гарячіше за верх». Початкові значення слайдерів — лише приклад: введіть власні виміри. Модельні температури — окремо, у блоці «Expert».', smokeHint: 'Лише 3D-візуалізація: видимість диму в моделі (0% — дим вимкнено, 100% — густий). На розрахунок не впливає, це не лабораторний PM/CO вимір.',
     transitionDisclaimer: 'Модель стаціонарна: рахує лише усталений режим горіння, без часової осі. Розпал і прогрів, дозавантаження та догоряння вугілля не моделюються — у цих фазах фактичні ККД, потужність, температури й димність інші. Режим «start-up» — той самий усталений розрахунок з іншими заслінками, а не модель прогріву.',
     transitionDisclaimerShort: 'Стаціонарна модель: розпал і догоряння вугілля не моделюються; ККД і потужність — оцінка, не CFD і не сертифікація.',
     calStartUpHint: 'Start-up — перехідний процес: модель його не описує, тому за замовчуванням його записи не входять у калібрування.',
@@ -138,7 +163,8 @@ export const STR = {
     subtitle: '1 unit = 1 cm · internals auto-designed for max efficiency · minimum 30 cm',
     tourBtn: 'Tour', tourTitle: 'Woodstove 2 tour', tourClose: 'Got it',
     secMode: 'Operation mode / view', lblMode: 'Mode', lblView: 'View',
-    showFirebrick: 'Firebrick', showBaffle: 'Baffle', showAirChannels: 'Air channels', showChimney: 'Chimney', sectionView: 'Cross-section', showGrid: 'Grid / axes', thermalZones: 'Thermal zones',
+    showFirebrick: 'Firebrick', showBaffle: 'Baffle', showAirChannels: 'Air channels', showChimney: 'Chimney', sectionView: 'Cross-section', showGrid: 'Grid / axes', thermalZones: 'Thermal zones (colors are a model estimate)',
+    thermalZonesHint: 'Zone colors are a model estimate, not a measurement; each zone has its own scale, so the same color does not mean the same temperature. Firebox: gas temp. in the afterburn zone; above the baffle: gas temp. at the baffle exit (an intermediate estimate); chimney: gas temp. after the stove heat-exchange passes, not in the pipe itself.',
      secDims: 'Dimensions', w: 'Width', d: 'Depth', hBody: 'Body height', legs: 'Legs',
      bodyH: 'Body H', legsH: 'Legs', totalH: 'Overall H',
     secMat: 'Materials / colors (Issue #2)', steel: 'Steel', brickT: 'Firebrick',
@@ -152,13 +178,14 @@ export const STR = {
     connectorLength: 'Horizontal connector', outletRecommended: 'Recommended',
     roomPipeGain: 'Connector heat to room',
     washAsSecondary: 'Air-wash as secondary air', tertiaryEnabled: 'Tertiary air', tertiaryHoles: 'Tertiary holes', catalystEnabled: 'Catalyst (honeycomb)', catalystLightoff: 'Catalyst light-off threshold is a fixed estimate (not adjustable): the model combustion-zone temperature is always above it, so it does not change the result',
-    secStatus: 'Secondary combustion', secActive: 'active', secInactive: 'inactive', equivRatio: 'Excess air Φ', exitFlueTemp: 'Flue gas T (exit)', tertiaryAreaLbl: 'Tertiary area',
+    secStatus: 'Secondary combustion', secActive: 'active', secInactive: 'inactive', equivRatio: 'Excess air Φ', exitFlueTemp: 'Gas temp. at the flue outlet — model estimate', tertiaryAreaLbl: 'Tertiary area',
     bottomIntake: 'Bottom secondary intake (front slider)',
     intakeAreaLbl: 'Bottom intake: open / full', intakePathLbl: 'Secondary: path (in series)',
     intakeNote: `The bottom-intake slider is the "Secondary air" slider. Its percentage is a POSITION, not a share of the flow: slot and holes sit in series (resistance ∝ 1/A²). λ is computed from the RELATIVE opening of the inlets (their area as a share of the same stove with everything fully open), not from an absolute air balance. Shares of the open area, primary / secondary / air-wash: ≈ 13 / 8 / 79 % for WS-6 in medium; other stoves and modes differ (8–16 / 2–36 / 55–86 % across the series). Φ (λ) is moved mainly by air-wash, and the secondary slider barely moves λ. Power (burn rate) is set by the air reaching the fuel bed: primary is the main lever (10→95 % ≈ ×3.7 on WS-6 in medium), air-wash acts moderately (≈ ×1.3), the secondary slider hardly changes power; so "Auto into band" turns mostly air-wash and holds the burn rate — except in the overnight mode: it is designed rich (Φ ≈ 0.6), and to reach the ${PHI_BAND_MIN}–${PHI_BAND_MAX} band its power rises by roughly 1.5–1.7× (a model estimate with fitted weights, not a measurement). Fit a ${INTAKE_MIN_STOP_PCT} % mechanical stop on the stove.`,
     doorW: 'Door width', doorH: 'Door height',
-     secPhys: 'Physics v5', kEff: 'Useful efficiency', kKw: 'Output', kBurn: 'Burn time', kDraft: 'Draft / firebox',
-    noIssues: 'No issues detected.',
+     secPhys: 'Calculation (model estimate)', kEff: 'Useful efficiency (calculated)', kKw: 'Output', kBurn: 'Burn time', kDraft: 'Draft / firebox',
+    calcNote: calcSentence('en'),
+    noIssues: 'The app found no issues (this is not a safety guarantee).',
     secCam: 'Camera', fov: 'FOV', dist: 'Distance', focusY: 'Focus Y',
     openDoor: 'Open door', closeDoor: 'Close door', explode: 'Explode', assemble: 'Assemble', reset: 'Reset',
     unitCm: 'cm', unitMm: 'mm', unitH: 'h', unitPa: 'Pa', unitL: 'L', unitKw: 'kW', unitKwh: 'kWh', unitKg: 'kg', unitM3: 'm³', unitM2: 'm²', unitM: 'm',
@@ -168,14 +195,17 @@ export const STR = {
     presetWs6: 'WS-6 · ~5.5 kW', presetWs7: 'WS-7 · ~7.5 kW', presetWs8: 'WS-8 · ~10 kW', presetWs9: 'WS-9 · ~14 kW', presetWs10: 'WS-10 · ~18 kW',
     share: 'Share', copied: 'Link copied', compare: 'Compare', saveCompare: 'Save for comparison',
     clearCompare: 'Clear comparison', screenshot: 'Screenshot', printPdf: 'Print / PDF',
-    secValidation: 'Configuration check', validConfig: 'Configuration is valid',
+    secSafety: 'Installation and safety',
+    secValidation: 'Configuration check', validConfig: 'Configuration passed the app checks (not a safety guarantee)',
     validConfigNotes: 'No errors, but there are notes - see below and "Issues".', validConfigDanger: 'There are critical problems - see "Issues".', validConfigErrors: 'The configuration has errors - see below.', noPhysicsWarnings: 'No physics warnings (see the configuration check).',
     compareTitle: 'Configuration comparison', compareSaved: 'Saved', compareCurrent: 'Current', compareNone: 'Save a configuration first.',
-    metricPower: 'Output', metricEfficiency: 'Efficiency', metricBurn: 'Burn time', metricDraft: 'Draft', metricWidth: 'Width', metricDepth: 'Depth', metricHeight: 'Height',
-    secFlow: 'Expert: airflow / flow paths', flowVisible: 'Show flow paths', flowAnimated: 'Animate flow', flowAero: 'Aerodynamics (air motion)',
+    metricPower: 'Output', metricEfficiency: 'Efficiency (calculated)', metricBurn: 'Burn time', metricDraft: 'Draft', metricWidth: 'Width', metricDepth: 'Depth', metricHeight: 'Height',
+    secFlow: 'Expert: airflow and temperatures (model estimate)', flowVisible: 'Show flow paths', flowAnimated: 'Animate flow', flowAero: 'Aerodynamics (air motion)',
      secTest: 'Test Burn', moisture: 'Wood moisture (whole model)', load: 'Fuel load', measuredBurn: 'Measured burn', usefulHeat: 'Measured useful heat',
      woodSpecies: 'Wood species', spBirch: 'Birch', spOak: 'Oak', spPine: 'Pine', spSpruce: 'Spruce', spAlder: 'Alder',
-    flueTemp: 'Flue temperature', stoveTemp: 'Stove top temperature', glassTemp: 'Glass temperature', smokeOpacity: 'Smoke visibility (3D)', smokeShort: 'smoke',
+    flueTemp: 'Flue temp. — your reading, not used by the model', stoveTemp: 'Stove-top temp. — your reading, not used by the model', glassTemp: 'Glass temp. — your reading, not used by the model',
+    tbYourReadings: 'Your readings (not in the model)', tbExampleReadings: 'Default values (an example, not your readings)', tbShortFlue: 'flue', tbShortTop: 'top', tbShortGlass: 'glass',
+    smokeOpacity: 'Smoke visibility (3D)', smokeShort: 'smoke',
      saveTest: 'Save test', modelBurnHours: 'model burn time', moistureHint: 'Wood moisture is a whole-model parameter, not only for Test Burn: it changes efficiency, output, afterburn temperature, burn time and warnings in all readouts.', testSaveBlocked: 'Test not saved: output exceeds fuel energy - check the input.', predicted: 'Predicted', measured: 'Measured', error: 'Model deviation', fuelInput: 'Fuel input power', needUsefulHeat: 'Enter useful heat for an independent measurement',
      exportCsv: 'Log CSV ⤓', clearLog: 'Clear log', noTestsYet: 'Test log is empty.',
      exportBom: 'BOM CSV ⤓', exportDrawing: 'Drawing SVG ⤓', exportDxf: 'Cut DXF ⤓',
@@ -238,12 +268,15 @@ export const STR = {
      phiLeanSoft: `Φ is slightly below the target band (${PHI_BAND_MIN}–${PHI_BAND_MAX}) but above the ${PHI_LEAN_INFO} threshold: no Φ warnings.`,
      phiModeOpen: `Φ < ${PHI_LEAN_INFO}: start-up deliberately opens every inlet wide — expected, no warning.`,
      phiLean: `↓ Φ < ${PHI_LEAN_INFO} — too much air (low CO risk, but combustion zone cools). Reduce air-wash (power changes only moderately); primary lowers the power too.`,
-    secondaryArea: 'Secondary area', secondaryVelocity: 'Secondary velocity', secondaryPreheat: 'Secondary preheat',
-     airwashArea: 'Air-wash area', airwashVelocity: 'Air-wash velocity', airwashPreheat: 'Air-wash preheat',
-     combustionTemp: 'Afterburn temperature', flueModelTemp: 'Modeled flue temperature', gasResidence: 'Gas residence time', flueLoss: 'Flue loss', thermalEff: 'Afterburn → useful efficiency',
+    // Expert temperatures: role + place in the gas path + source ("model estimate"). Registry: js/temperatures.js (MODEL_TEMPS).
+    secondaryArea: 'Secondary area', secondaryVelocity: 'Secondary velocity', secondaryPreheat: 'Secondary air temp. after preheat — model estimate',
+     airwashArea: 'Air-wash area', airwashVelocity: 'Air-wash velocity', airwashPreheat: 'Air-wash air temp. after preheat — model estimate',
+     combustionTemp: 'Gas temp. in the afterburn zone — model estimate', flueModelTemp: 'Gas temp. after the stove heat-exchange passes (before the connector) — model estimate', stackGas: 'Gas temp. at the flue inlet — model estimate',
+     gasResidence: 'Gas residence time', flueLoss: 'Flue loss', thermalEff: 'Afterburn efficiency → useful efficiency (calculated)',
+     tempChainHint: 'Gas temperatures are model estimates for different points along the gas path, not one measured profile: they are computed separately, so there can be a jump between neighboring values. The afterburn and heat-exchange temperatures set efficiency and flue heat loss, the flue-inlet temperature sets draft, the flue-outlet temperature sets creosote risk. Your readings (Test Burn) are not used by the model.',
     doorHinge: 'Door hinge side', hingeLeft: 'Left side', hingeRight: 'Right side',
     loadAuto: 'Auto from firebox', loadManual: 'Manual value', recommendedLoad: 'Recommended load', maxLoad: 'Maximum load',
-    tbRefTempsHint: 'Flue, top and glass temperatures are reference only: they are not used in the calculation or the log (only the check that glass is not hotter than the top).', smokeHint: '3D visual only: how visible the smoke is in the model (0% — smoke off, 100% — dense). Does not affect the calculation; not a laboratory PM/CO measurement.',
+    tbRefTempsHint: 'The three temperatures above are your own readings, for reference: they are not used in the model calculation or in the log CSV (they are only stored with the stove settings). The only check that uses them is that the glass is not hotter than the top. The initial slider values are only examples: enter your own readings. Model temperatures are separate, in the "Expert" block.', smokeHint: '3D visual only: how visible the smoke is in the model (0% — smoke off, 100% — dense). Does not affect the calculation; not a laboratory PM/CO measurement.',
     transitionDisclaimer: "Steady-state model: it computes only the settled burn phase, with no time axis. Kindling and warm-up, reloading and the charcoal burn-down are not modelled; in those phases real efficiency, output, temperatures and smoke differ. The 'start-up' mode is the same steady-state calculation with different air settings, not a warm-up model.",
     transitionDisclaimerShort: 'Steady-state model: kindling and charcoal burn-down are not modelled; efficiency and output are estimates, not CFD or certification.',
     calStartUpHint: 'Start-up is a transient phase the model does not describe, so its log entries are excluded from calibration by default.',
@@ -265,13 +298,13 @@ export const PROD_TXT = {
       airDucts: 'Повітряні канали', cleanout: 'Люк чистки',
     },
     fit: {
-      baffle: (r) => `Бафль: заготовка ${r.lengthMm} мм, ${r.tempC} °C → подовження ${r.growthMm} мм, зазор ${r.gapMm} мм/бік, різ ${r.cutMm} мм.`,
+      baffle: (r) => `Бафль: заготовка ${r.lengthMm} мм, прийнята T ${r.tempC} °C (припущення) → подовження ${r.growthMm} мм, зазор ${r.gapMm} мм/бік, різ ${r.cutMm} мм.`,
       rail: (r) => `Уголок опори: полиця ${r.legMm} мм, опора з протилежного боку ${r.bearingMm} мм${r.status === 'fix' ? ` — потрібно ≥${r.legNeedMm} мм` : ''}.`,
       baffleRear: (r) => `Бафль (глибина, передній упор): заготовка ${r.lengthMm} мм → різ ${r.cutMm} мм, задній зазор ${r.gapMm} мм (гарячий ${r.hotGapMm} мм), передній прохід ${r.frontGapMm} мм.`,
       board: (r) => `Refractory плита над бафлем: зазор ${r.gapMm} мм/бік, різ ${r.cutMm} мм.`,
-      tube: (r) => `Труба secondary (нерж.): заготовка ${r.lengthMm} мм, ${r.tempC} °C → осьовий хід ${r.floatMm} мм, отвір Ø${r.holeMm} мм.`,
+      tube: (r) => `Труба secondary (нерж.): заготовка ${r.lengthMm} мм, прийнята T ${r.tempC} °C (припущення) → осьовий хід ${r.floatMm} мм, отвір Ø${r.holeMm} мм.`,
       tertiary: (r) => `Труба tertiary (нерж.): заготовка ${r.lengthMm} мм → осьовий хід ${r.floatMm} мм, отвір Ø${r.holeMm} мм.`,
-      brick: (r) => `Шамот: заготовка ${r.lengthMm} мм, ${r.tempC} °C → зазор ${r.gapMm} мм/бік.`,
+      brick: (r) => `Шамот: заготовка ${r.lengthMm} мм, прийнята T ${r.tempC} °C (припущення) → зазор ${r.gapMm} мм/бік.`,
       glass: (r) => `Скло дверцят: зазор ${r.gapMm} мм/бік, допуск різу ±${r.tolMm} мм.`,
       door: (r) => `Дверцята: перекриття отвору ${r.overlapMm} мм${r.status === 'fix' ? ` — потрібно ≥${r.needMm} мм` : ` (≥${r.needMm} мм)`}.`,
       flue: (r) => `Комір ↔ труба: Ø${r.pipeMm} мм у комір Ø${r.collarIdMm} мм, глибина посадки ≥${r.insertMm} мм.`,
@@ -297,13 +330,13 @@ export const PROD_TXT = {
       airDucts: 'Air ducts', cleanout: 'Cleaning port',
     },
     fit: {
-      baffle: (r) => `Baffle: blank ${r.lengthMm} mm, ${r.tempC} C -> growth ${r.growthMm} mm, gap ${r.gapMm} mm/side, cut ${r.cutMm} mm.`,
+      baffle: (r) => `Baffle: blank ${r.lengthMm} mm, assumed temp. ${r.tempC} C (assumption) -> growth ${r.growthMm} mm, gap ${r.gapMm} mm/side, cut ${r.cutMm} mm.`,
       rail: (r) => `Support angle: leg ${r.legMm} mm, opposite-side bearing ${r.bearingMm} mm${r.status === 'fix' ? ` - needs >=${r.legNeedMm} mm` : ''}.`,
       baffleRear: (r) => `Baffle (depth, front stop): blank ${r.lengthMm} mm -> cut ${r.cutMm} mm, rear gap ${r.gapMm} mm (hot ${r.hotGapMm} mm), front pass ${r.frontGapMm} mm.`,
       board: (r) => `Refractory board above baffle: gap ${r.gapMm} mm/side, cut ${r.cutMm} mm.`,
-      tube: (r) => `Secondary tube (stainless): blank ${r.lengthMm} mm, ${r.tempC} C -> axial float ${r.floatMm} mm, hole D${r.holeMm} mm.`,
+      tube: (r) => `Secondary tube (stainless): blank ${r.lengthMm} mm, assumed temp. ${r.tempC} C (assumption) -> axial float ${r.floatMm} mm, hole D${r.holeMm} mm.`,
       tertiary: (r) => `Tertiary tube (stainless): blank ${r.lengthMm} mm -> axial float ${r.floatMm} mm, hole D${r.holeMm} mm.`,
-      brick: (r) => `Firebrick: blank ${r.lengthMm} mm, ${r.tempC} C -> gap ${r.gapMm} mm/side.`,
+      brick: (r) => `Firebrick: blank ${r.lengthMm} mm, assumed temp. ${r.tempC} C (assumption) -> gap ${r.gapMm} mm/side.`,
       glass: (r) => `Door glass: gap ${r.gapMm} mm/side, cut tolerance +/-${r.tolMm} mm.`,
       door: (r) => `Door: opening overlap ${r.overlapMm} mm${r.status === 'fix' ? ` - needs >=${r.needMm} mm` : ` (>=${r.needMm} mm)`}.`,
       flue: (r) => `Collar <-> pipe: D${r.pipeMm} mm into collar D${r.collarIdMm} mm, insertion depth >=${r.insertMm} mm.`,
@@ -329,7 +362,7 @@ export const TB_TXT = {
     TB_EFF_HIGH: ({ eff, max }) => `ККД ${eff.toFixed(0)} % вищий за стелю моделі (${max} %) — для дров-печі малоймовірно, перевірте ввід.`,
     TB_FUEL_AUTO: ({ kg }) => `Паливо — модельна закладка ${kg} кг, а не фактично спалена маса. Для точного ККД перейдіть на ручну масу.`,
     TB_LOAD_OVER_MAX: ({ kg, max }) => `Закладка ${kg} кг більша за максимум топки (${max} кг).`,
-    TB_TEMP_ORDER: ({ glass, top }) => `Температура скла (${glass}°C) вища за верх корпусу (${top}°C) — перевірте виміри.`,
+    TB_TEMP_ORDER: ({ glass, top }) => `Ваш вимір T скла (${glass}°C) вищий за T верху печі (${top}°C) — перевірте виміри.`,
     TB_HOURS_SHORT: ({ hours, min }) => `Час горіння ${hours} год коротший за ${min} год — закладку так швидко не спалити, перевірте тривалість.`,
     TB_POWER_HIGH: ({ fuelKw, grossKw, ratio, kg, hours }) => `Закладка ${kg} кг за ${hours} год — це ${fuelKw.toFixed(0)} кВт палива, у ${ratio.toFixed(1)}× більше за модельну потужність топки (${grossKw} кВт): нереальна витрата дров.`,
     TB_POWER_FAR: ({ measuredKw, predictedKw, ratio }) => `Виміряна потужність ${measuredKw.toFixed(1)} кВт далека від модельної ${predictedKw} кВт (у ${ratio.toFixed(1)}×) — перевірте виміри.`,
@@ -339,7 +372,7 @@ export const TB_TXT = {
     TB_EFF_HIGH: ({ eff, max }) => `Efficiency ${eff.toFixed(0)} % is above the model ceiling (${max} %) — unlikely for a wood stove, check the input.`,
     TB_FUEL_AUTO: ({ kg }) => `Fuel is the model load ${kg} kg, not the mass actually burned. Switch to manual mass for an accurate efficiency.`,
     TB_LOAD_OVER_MAX: ({ kg, max }) => `Load ${kg} kg exceeds the firebox maximum (${max} kg).`,
-    TB_TEMP_ORDER: ({ glass, top }) => `Glass temperature (${glass}°C) is above the stove top (${top}°C) — check the readings.`,
+    TB_TEMP_ORDER: ({ glass, top }) => `Your glass temp. reading (${glass}°C) is above your stove-top reading (${top}°C) — check the readings.`,
     TB_HOURS_SHORT: ({ hours, min }) => `Burn time ${hours} h is shorter than ${min} h — a load cannot burn that fast, check the duration.`,
     TB_POWER_HIGH: ({ fuelKw, grossKw, ratio, kg, hours }) => `Load ${kg} kg in ${hours} h means ${fuelKw.toFixed(0)} kW of fuel, ${ratio.toFixed(1)}× the model firebox power (${grossKw} kW): unrealistic wood consumption.`,
     TB_POWER_FAR: ({ measuredKw, predictedKw, ratio }) => `Measured power ${measuredKw.toFixed(1)} kW is far from the model ${predictedKw} kW (${ratio.toFixed(1)}×) — check the readings.`,
@@ -360,14 +393,16 @@ export const WARN_TXT = {
     SECONDARY_INTAKE_LOW: (pct) => `Повзун нижнього входу secondary ${pct} % < ${INTAKE_MIN_STOP_PCT} %: вторинне горіння задихається (дим, креозот). На печі поставте механічний упор ${INTAKE_MIN_STOP_PCT} %.`,
     AIRWASH_JETS: 'Air-wash може працювати струменями: розширте slot або зменште intake.',
     AIRWASH_LOW: 'Недостатнє покриття скла повітряною завісою.',
-    STEEL_OVERHEAT: (c) => `Корпус ~${c}°C при сталі ≤${STEEL_THIN_MM} мм: збільшіть ізоляцію або товщину сталі.`,
+    // Тексти з температурою несуть позначку джерела: це модельна оцінка (кластер L; тест звіряє всі тексти з «°C»).
+    STEEL_OVERHEAT: (c) => `Корпус ~${c}°C (модельна оцінка) при сталі ≤${STEEL_THIN_MM} мм: збільшіть ізоляцію або товщину сталі.`,
     WET_WOOD: (m) => `Вологість ${m}% знижує температуру допалювання та ККД.`,
-    SECONDARY_INACTIVE: (c) => `Вторинне горіння не запалюється: зона ${c}°C < порогу.`,
+    SECONDARY_INACTIVE: (c) => `Вторинне горіння не запалюється: T зони допалювання ${c}°C нижча за поріг запалювання (модельна оцінка).`,
     MIX_RICH: (p) => `Замало повітря (Φ=${p}): дим і CO. Додайте вторинне/третинне повітря.`,
     MIX_LEAN: (p) => `Багато повітря (Φ=${p}): зона охолоджується, зайві втрати.`,
-    CREOSOTE_RISK: (c) => `Димові гази на виході ${c}°C < ${CREOSOTE_WARN_C}°C: конденсат і креозот.`,
-    CATALYST_COLD: (c) => `Каталізатор не прогрітий (${c}°C): байпас відкрито.`,
-    CONNECTOR_LONG: (cm) => `Горизонтальний патрубок ${cm} см > ${CONNECTOR_MAX_CM} см: сажа, втрата тяги, більший відступ до горючих.`,
+    // Друге речення — та сама позначка «розрахункове значення, у реальності коливається (…)», що біля ККД і T виходу.
+    CREOSOTE_RISK: (c) => `Димові гази на виході з димоходу ${c}°C < ${CREOSOTE_WARN_C}°C: конденсат і креозот. ${calcSentence('uk')}`,
+    CATALYST_COLD: (c) => `Каталізатор не прогрітий (T зони допалювання ${c}°C, модельна оцінка): байпас відкрито.`,
+    CONNECTOR_LONG: (cm) => `Горизонтальний патрубок ${cm} см довший за практичну рекомендацію ~${CONNECTOR_MAX_CM} см: гірша тяга, більше сажі. Відступи до горючого — за чинними пожежними та будівельними нормами.`,
   },
   en: {
     SMOKE_RISK: 'Smoke risk: too little primary and secondary air.',
@@ -382,21 +417,21 @@ export const WARN_TXT = {
     SECONDARY_INTAKE_LOW: (pct) => `Bottom secondary intake at ${pct} % < ${INTAKE_MIN_STOP_PCT} %: the secondary burn starves (smoke, creosote). Fit a ${INTAKE_MIN_STOP_PCT} % mechanical stop.`,
     AIRWASH_JETS: 'Air-wash may jet: widen the slot or reduce intake.',
     AIRWASH_LOW: 'Air-wash coverage across the glass is too low.',
-    STEEL_OVERHEAT: (c) => `Body ~${c}°C with ≤${STEEL_THIN_MM} mm steel: increase insulation or steel thickness.`,
+    STEEL_OVERHEAT: (c) => `Body ~${c}°C (model estimate) with ≤${STEEL_THIN_MM} mm steel: increase insulation or steel thickness.`,
     WET_WOOD: (m) => `Moisture ${m}% lowers afterburn temperature and efficiency.`,
-    SECONDARY_INACTIVE: (c) => `Secondary combustion does not ignite: zone ${c}°C below threshold.`,
+    SECONDARY_INACTIVE: (c) => `Secondary combustion does not ignite: afterburn-zone temperature ${c}°C is below the ignition threshold (model estimate).`,
     MIX_RICH: (p) => `Too little air (Φ=${p}): smoke and CO. Add secondary/tertiary air.`,
     MIX_LEAN: (p) => `Too much air (Φ=${p}): zone cools, extra losses.`,
-    CREOSOTE_RISK: (c) => `Flue gas at exit ${c}°C < ${CREOSOTE_WARN_C}°C: condensation and creosote.`,
-    CATALYST_COLD: (c) => `Catalyst not at light-off (${c}°C): bypass open.`,
-    CONNECTOR_LONG: (cm) => `Horizontal connector ${cm} cm > ${CONNECTOR_MAX_CM} cm: soot, draft loss, larger clearance to combustibles.`,
+    CREOSOTE_RISK: (c) => `Gas at the flue outlet ${c}°C < ${CREOSOTE_WARN_C}°C: condensation and creosote. ${calcSentence('en')}`,
+    CATALYST_COLD: (c) => `Catalyst not at light-off (afterburn-zone temperature ${c}°C, model estimate): bypass open.`,
+    CONNECTOR_LONG: (cm) => `Horizontal connector ${cm} cm is longer than the practical recommendation of ~${CONNECTOR_MAX_CM} cm: weaker draft, more soot. Clearances to combustibles — follow the current fire and building codes.`,
   },
 };
 
 // Яке саме поле метрик підставляти в кожен ПАРАМЕТРИЗОВАНИЙ текст WARN_TXT.
 // Раніше app.js мав ланцюжок if-ів із «здогадкою» entry(m.draftPa) у кінці:
 // новий код із функцією (CONNECTOR_LONG) мовчки отримував тягу й показував
-// «патрубок 21 см > 40 см» замість 150. Тепер відповідність перевіряє тест.
+// «патрубок 21 см …» замість 150 см. Тепер відповідність перевіряє тест.
 export const WARN_ARG = {
   DRAFT_WEAK: 'draftPa',
   SECONDARY_INTAKE_LOW: 'secondaryAirPct',
@@ -426,7 +461,7 @@ export const VALIDATION_TXT = {
     AIRWASH_CHANNEL_WIDE: (v) => `Air-wash канал ${v.width} см + дверцята ${v.door} см не влазять у фасад.`,
     GAS_HOOD_TIGHT: (v) => `Димова полиця завузька (${v.depth} см) — гази не встигають пройти канал.`,
     REAR_OUTLET_NO_ROOM: (v) => `Задній вихід не вміщується: корпус ${v.height} см замалий між бафлем і кришкою (треба ≥${v.need} см). Лишіть верхній вихід.`,
-    CONNECTOR_LONG: (v) => `Патрубок ${v.length} см перевищує норму ~${CONNECTOR_MAX_CM} см для печі.`,
+    CONNECTOR_LONG: (v) => `Горизонтальний патрубок ${v.length} см довший за практичну рекомендацію ~${CONNECTOR_MAX_CM} см: гірша тяга, більше сажі. Відступи до горючого — за чинними пожежними та будівельними нормами.`,
     REAR_SHIELD_CUT: (v) => `Задній екран обрізано під комір на висоті ${v.y} см — тут одностінна труба без екрана, витримайте відступ до стіни.`,
     BOTTOM_INTAKE_NO_ROOM: (v) => `Нижній вхід secondary: ніжки ${v.legs} см — під днищем немає місця для каналу (потрібно ≥${v.need} см просвіту). Підніміть ніжки або вимкніть опцію.`,
     BOTTOM_INTAKE_CHOKED: (v) => `Нижній вхід secondary: вузьке місце каналу ${v.area} см² менше за отвори ${v.need} см² — витрату задає канал, а не повзун. Підніміть ніжки (вищий профіль) або зменшіть отвори.`,
@@ -446,7 +481,7 @@ export const VALIDATION_TXT = {
     AIRWASH_CHANNEL_WIDE: (v) => `Air-wash channel ${v.width} cm + door ${v.door} cm do not fit the front.`,
     GAS_HOOD_TIGHT: (v) => `Smoke hood is too tight (${v.depth} cm) — gases cannot pass the channel.`,
     REAR_OUTLET_NO_ROOM: (v) => `Rear outlet does not fit: ${v.height} cm body is too low between baffle and top (need ≥${v.need} cm). Keep the top outlet.`,
-    CONNECTOR_LONG: (v) => `Connector ${v.length} cm exceeds the ~${CONNECTOR_MAX_CM} cm limit for a stove connector.`,
+    CONNECTOR_LONG: (v) => `Horizontal connector ${v.length} cm is longer than the practical recommendation of ~${CONNECTOR_MAX_CM} cm: weaker draft, more soot. Clearances to combustibles — follow the current fire and building codes.`,
     REAR_SHIELD_CUT: (v) => `Rear heat shield is cut around the collar at ${v.y} cm — the single-wall pipe is unshielded there, keep clearance to the wall.`,
     BOTTOM_INTAKE_NO_ROOM: (v) => `Bottom secondary intake: ${v.legs} cm legs leave no room for the duct under the bottom (need ≥${v.need} cm of clearance). Raise the legs or turn the option off.`,
     BOTTOM_INTAKE_CHOKED: (v) => `Bottom secondary intake: the narrowest channel section ${v.area} cm² is smaller than the holes ${v.need} cm² — the duct, not the slider, sets the flow. Raise the legs (taller profile) or reduce the holes.`,
@@ -460,13 +495,13 @@ export const VALIDATION_TXT = {
 // його задає внутрішній шлях газів (бафль, полиця, перепускна стінка).
 export const OUTLET_TXT = {
   uk: {
-    ROUTE_UP: (v) => `Труба йде вгору над піччю, тож верхній вихід не потребує жодного повороту. ККД печі однаковий (Δ ${v.dEff} п.п.): його задає внутрішній шлях газів, а не місце виходу. Верхній: тяга ${v.draftTop} Па проти ${v.draftRear} Па, газ на виході тепліший на ${-v.dExitC} °C (менше креозоту), сажа падає назад у топку. Задній дав би +${v.pipeGainPct} п.п. тепла в кімнату завдяки ${v.pipeCm} см одностінного патрубка — ціною тяги й чистки горизонталі. Увага: більшу частину цієї різниці тяги дає модельний штраф за поворот; фізично трійник коштує лише десяті частки Па, реальна втрата — охолодження патрубка (≈5 % тяги на 30 см).`,
-    ROUTE_WALL: (v) => `Димохід у стіні позаду: верхній вихід сам додає ${v.turnsTop} повороти й зайву трубу над піччю, задній — ${v.turnsRear} (без урахування слайдера «Вигинів»). Тому задній дає ${v.draftRear} Па проти ${v.draftTop} Па і на ${v.dExitC} °C тепліший газ на виході. ККД печі той самий (Δ ${v.dEff} п.п.); верхній натомість віддав би на ${-v.pipeGainPct} п.п. більше тепла в кімнату трубою. Увага: більшу частину цієї різниці тяги дає модельний штраф за поворот; фізично трійник коштує лише десяті частки Па, реальна втрата — охолодження патрубка (≈5 % тяги на 30 см).`,
+    ROUTE_UP: (v) => `Труба йде вгору над піччю, тож верхній вихід не потребує жодного повороту. ККД печі однаковий (Δ ${v.dEff} п.п.): його задає внутрішній шлях газів, а не місце виходу. Верхній: тяга ${v.draftTop} Па проти ${v.draftRear} Па, газ на виході з димоходу тепліший на ${-v.dExitC} °C (модельна оцінка; менше креозоту), сажа падає назад у топку. Задній дав би +${v.pipeGainPct} п.п. тепла в кімнату завдяки ${v.pipeCm} см одностінного патрубка — ціною тяги й чистки горизонталі. Увага: більшу частину цієї різниці тяги дає модельний штраф за поворот; фізично трійник коштує лише десяті частки Па, реальна втрата — охолодження патрубка (≈5 % тяги на 30 см).`,
+    ROUTE_WALL: (v) => `Димохід у стіні позаду: верхній вихід сам додає ${v.turnsTop} повороти й зайву трубу над піччю, задній — ${v.turnsRear} (без урахування слайдера «Вигинів»). Тому задній дає ${v.draftRear} Па проти ${v.draftTop} Па і на ${v.dExitC} °C тепліший газ на виході з димоходу (модельна оцінка). ККД печі той самий (Δ ${v.dEff} п.п.); верхній натомість віддав би на ${-v.pipeGainPct} п.п. більше тепла в кімнату трубою. Увага: більшу частину цієї різниці тяги дає модельний штраф за поворот; фізично трійник коштує лише десяті частки Па, реальна втрата — охолодження патрубка (≈5 % тяги на 30 см).`,
     REAR_NO_ROOM: () => 'Між бафлем і кришкою немає місця під задній комір — доступний лише верхній вихід.',
   },
   en: {
-    ROUTE_UP: (v) => `The chimney runs straight up above the stove, so the top outlet needs no turn at all. Stove efficiency is the same (Δ ${v.dEff} pp): it is set by the internal gas path, not by where the gas leaves. Top: draft ${v.draftTop} Pa vs ${v.draftRear} Pa, exit gas ${-v.dExitC} °C hotter (less creosote), soot falls back into the firebox. The rear outlet would add +${v.pipeGainPct} pp of heat to the room from ${v.pipeCm} cm of single-wall connector — at the cost of draft and sweeping a horizontal run. Note: most of this draft gap is the model's per-turn penalty; physically a tee costs only tenths of a Pa, the real loss is connector cooling (≈5 % of draft at 30 cm).`,
-    ROUTE_WALL: (v) => `With a wall chimney behind, the top outlet itself adds ${v.turnsTop} turns plus extra pipe above the stove, the rear one ${v.turnsRear} (not counting the "Bends" slider). So the rear gives ${v.draftRear} Pa vs ${v.draftTop} Pa and exit gas ${v.dExitC} °C hotter. Stove efficiency is unchanged (Δ ${v.dEff} pp); the top outlet would instead release ${-v.pipeGainPct} pp more heat into the room through its pipe. Note: most of this draft gap is the model's per-turn penalty; physically a tee costs only tenths of a Pa, the real loss is connector cooling (≈5 % of draft at 30 cm).`,
+    ROUTE_UP: (v) => `The chimney runs straight up above the stove, so the top outlet needs no turn at all. Stove efficiency is the same (Δ ${v.dEff} pp): it is set by the internal gas path, not by where the gas leaves. Top: draft ${v.draftTop} Pa vs ${v.draftRear} Pa, gas at the flue outlet ${-v.dExitC} °C hotter (model estimate; less creosote), soot falls back into the firebox. The rear outlet would add +${v.pipeGainPct} pp of heat to the room from ${v.pipeCm} cm of single-wall connector — at the cost of draft and sweeping a horizontal run. Note: most of this draft gap is the model's per-turn penalty; physically a tee costs only tenths of a Pa, the real loss is connector cooling (≈5 % of draft at 30 cm).`,
+    ROUTE_WALL: (v) => `With a wall chimney behind, the top outlet itself adds ${v.turnsTop} turns plus extra pipe above the stove, the rear one ${v.turnsRear} (not counting the "Bends" slider). So the rear gives ${v.draftRear} Pa vs ${v.draftTop} Pa and gas at the flue outlet ${v.dExitC} °C hotter (model estimate). Stove efficiency is unchanged (Δ ${v.dEff} pp); the top outlet would instead release ${-v.pipeGainPct} pp more heat into the room through its pipe. Note: most of this draft gap is the model's per-turn penalty; physically a tee costs only tenths of a Pa, the real loss is connector cooling (≈5 % of draft at 30 cm).`,
     REAR_NO_ROOM: () => 'No room for the rear collar between baffle and top — only the top outlet is available.',
   },
 };
@@ -475,15 +510,71 @@ export const TOUR = {
   uk: [
     '<b>Бафль</b> — подовжує шлях газів, піднімає догорання. Контролюй висоту/кут/зазор.',
     '<b>Air-wash</b> — щілина над склом + приток. Вузька щілина + сильний вогонь = кіптява.',
-    '<b>Режими</b> — пресет повітря і полум\'я. Фізика v4 враховує площі каналів і підігрів.',
+    '<b>Режими</b> — пресет повітря і полум\'я. Розрахунок (модельна оцінка) враховує площі каналів і підігрів.',
     '<b>Креслення</b> — front/side/top з SVG-розмірами. Камера фіксується.',
-    '<b>Експорт</b> — GLTF/STL для виробництва, JSON — для обміну конфігом.',
+    '<b>Експорт</b> - GLTF/STL: 3D-модель для перегляду й обміну (у файлі немає нотатки безпеки); для виробництва - креслення SVG, DXF і BOM (оцінка, не сертифікований проєкт); JSON - для обміну конфігом.',
   ],
   en: [
     '<b>Baffle</b> — lengthens gas path, boosts afterburning. Tune height/angle/gap.',
     '<b>Air-wash</b> — slot above glass + intake. Narrow slot + strong fire = soot.',
-    '<b>Modes</b> — air & flame presets. Physics v4 accounts for opening areas and preheat.',
+    '<b>Modes</b> — air & flame presets. The calculation (a model estimate) accounts for opening areas and preheat.',
     '<b>Drawings</b> — front/side/top with SVG dimensions. Camera is locked.',
-    '<b>Export</b> — GLTF/STL for manufacturing, JSON for sharing configs.',
+    '<b>Export</b> - GLTF/STL: a 3D model for viewing and sharing (the file carries no safety note); for fabrication use the SVG drawing, DXF and BOM (an estimate, not a certified design); JSON for sharing configs.',
   ],
 };
+
+// «Загальна інструкція з безпеки» (фаза 3, кластер S) — ЄДИНЕ джерело тексту для всіх точок рішення: екран (короткий
+// рядок під KPI і блок «Монтаж і безпека»), друк, SVG-креслення, повідомлення про чуже посилання. Словами цього
+// блоку не користується ніхто напряму: js/safety.js віддає його як структуру, простий текст або безпечний HTML.
+// Український текст ЗАТВЕРДЖЕНО ВЛАСНИКОМ і подано дослівно (тест порівнює його з еталоном): без змін і доповнень.
+// Єдині числа в тексті: 85 °C, 20 °C, 101, 112 (нумерація 1..11 додається при показі). Назв нормативних документів
+// тут немає: лише загальне «чинні пожежні та будівельні норми». Англійський переклад — той самий зміст, без
+// доданих і змінених чисел.
+// Структура: heading; shortLine (короткий рядок, завжди видимий); sharedExtra (додається до короткого рядка, коли
+// відкрито конфіг із чужого посилання); statusTitle + status (вступний абзац повної інструкції); sections[11].
+export const SAFETY_TXT = {
+  uk: {
+    heading: `Загальна інструкція з безпеки`,
+    shortLine: `Розрахунок — спрощена модель з оціночними константами: це не проєкт, не експертиза і не сертифікація. Реальні значення відрізняються (вологість дров, тяга, погода, якість виготовлення). Перед будівництвом і монтажем прочитайте «Загальну інструкцію з безпеки».`,
+    sharedExtra: `Це конфігурація з чужого посилання, вона не перевірена. Перевірте всі розміри й параметри самі.`,
+    statusTitle: `Статус розрахунку`,
+    status: `Це спрощена модель з оціночними константами, а не проєкт, експертиза чи сертифікація. Відповідальність за конструкцію, монтаж і експлуатацію лежить на тому, хто будує й користується піччю.`,
+    sections: [
+      { title: `Місце`, body: `З'ясуйте, чи дозволено тверде паливо у вашій будівлі й приміщенні (багатоквартирний, дерев'яний чи каркасний дім, гараж, майстерня) і чи потрібні узгодження. Піч має бути доступна для огляду й чищення.` },
+      { title: `Відступи до горючого`, body: `Універсальної цифри немає: вона залежить від температури печі й труби, екранів, повітряних зазорів і матеріалу стіни. У міжнародній практиці її добирають так, щоб сусідня горюча поверхня не нагрівалась вище приблизно 85 °C (при 20 °C у кімнаті). Заводським приладам це підтверджує випробування виробника, а саморобна піч його не має. Тому беріть запас, ставте негорючі екрани з повітряним зазором і міряйте нагрів під час пробних розпалів. Вимоги — за чинними в Україні пожежними та будівельними нормами.` },
+      { title: `Підлога`, body: `Негорюча основа під піччю та перед топковими дверцятами, яка ловить жар. Врахуйте масу печі й футеровки та несучу здатність перекриття.` },
+      { title: `Димохід`, body: `Окремий для кожної печі; не вентиляційний канал і не спільний із газовим приладом. Короткий горизонтальний патрубок, мінімум колін, герметичні з'єднання, доступ для чищення, оголовок від опадів. Крізь стелю, стіни й дах — лише через ізольовану проходку з негорючим заповненням; гарячу одностінну трубу не ховати в конструкціях.` },
+      { title: `Повітря і CO`, body: `Піч спалює повітря приміщення, тож потрібен приплив свіжого. Не вмикайте потужну витяжку, поки горить піч: вона може вивернути тягу й вигнати дим і CO в кімнату. Поставте сигналізатори CO і диму (у приміщенні з піччю та в спальнях) і перевіряйте їх. Не перекривайте тягу, поки в топці є жар.` },
+      { title: `Перші розпали`, body: `Починайте з малих закладок, збільшуйте поступово: сохне футеровка, проявляються дефекти. Не лишайте піч без нагляду, шукайте дим на швах, міряйте температуру стін, підлоги й екранів поруч. Нагрівся горючий матеріал чи дим у кімнаті — гасіть і шукайте причину.` },
+      { title: `Паливо`, body: `Добре просушені дрова: вологі дають сажу, креозот і менше тепла. Не спалюйте сміття, пластик, фарбовану чи оброблену деревину; не розпалюйте горючими рідинами.` },
+      { title: `Щоденне користування`, body: `Горюче (одяг, меблі, дрова) тримайте подалі. Корпус і скло дуже гарячі: огороджуйте від дітей і тварин. Золу — у металеву ємність із кришкою, подалі від горючого: жар у ній тримається довго.` },
+      { title: `Обслуговування`, body: `Регулярно чистьте димохід і піч, частіше на вологому паливі й тліючих режимах (там більше креозоту). Падіння тяги чи дим при відкритті дверцят — привід зупинитися. Тримайте поруч вогнегасник.` },
+      { title: `Пожежа в димоході (гул, іскри з труби)`, body: `Перекрийте повітря в топку, не заливайте водою, виведіть людей, телефонуйте 101 або 112. Перед повторним використанням — перевірка фахівцем.` },
+      { title: `Фахівець`, body: `Залучайте його до проєкту, відповідальних зварних вузлів, монтажу димоходу й приймання, особливо в дерев'яному будинку чи при проходці через дах.` },
+    ],
+  },
+  en: {
+    heading: `General safety instruction`,
+    shortLine: `The calculation is a simplified model with estimated constants: it is not a design, not an expert review and not a certification. Real values differ (wood moisture, draft, weather, build quality). Before construction and installation, read the "General safety instruction".`,
+    sharedExtra: `This is a configuration from someone else's link and it has not been verified. Check all dimensions and parameters yourself.`,
+    statusTitle: `About this calculation`,
+    status: `This is a simplified model with estimated constants, not a design, expert review or certification. Responsibility for the construction, installation and operation of the stove lies with whoever builds and uses it.`,
+    sections: [
+      { title: `Location`, body: `Find out whether solid fuel is permitted in your building and room (an apartment building, a wooden or timber-frame house, a garage, a workshop) and whether approvals are needed. The stove must be accessible for inspection and cleaning.` },
+      { title: `Clearances to combustibles`, body: `There is no universal figure: it depends on the temperature of the stove and the pipe, on shields, air gaps and the wall material. In international practice it is chosen so that the neighboring combustible surface does not get hotter than about 85 °C (at a room temperature of 20 °C). For factory-made appliances this is confirmed by the manufacturer's testing, while a homemade stove has no such testing. So add a safety margin, install non-combustible shields with an air gap, and measure the heating during trial burns. The requirements are set by the fire and building codes currently in force in Ukraine.` },
+      { title: `Floor`, body: `A non-combustible base under the stove and in front of the firebox door, to catch embers. Take into account the weight of the stove and its lining and the load-bearing capacity of the floor structure.` },
+      { title: `Chimney`, body: `A separate chimney for each stove; not a ventilation duct and not shared with a gas appliance. A short horizontal connector, as few bends as possible, gas-tight joints, access for cleaning, a cap that keeps out rain and snow. Through a ceiling, walls and a roof — only through an insulated pass-through with non-combustible filling; do not hide a hot single-wall pipe inside building structures.` },
+      { title: `Air and CO`, body: `The stove burns room air, so a supply of fresh air is needed. Do not switch on a powerful exhaust fan while the stove is burning: it can reverse the draft and push smoke and CO into the room. Install CO and smoke alarms (in the room with the stove and in the bedrooms) and check them. Do not cut off the chimney draft while there are still embers in the firebox.` },
+      { title: `First burns`, body: `Start with small loads and increase them gradually: the lining dries out and defects show up. Do not leave the stove unattended, look for smoke at the seams, and measure the temperature of the nearby walls, floor and shields. If any combustible material gets hot or there is smoke in the room — put the fire out and find the cause.` },
+      { title: `Fuel`, body: `Well-dried firewood: wet wood produces soot, creosote and less heat. Do not burn trash, plastic, painted or treated wood; do not light the fire with flammable liquids.` },
+      { title: `Daily use`, body: `Keep combustibles (clothing, furniture, firewood) away. The body and the glass get very hot: put a guard around the stove to keep children and animals away. Put ash in a metal container with a lid, away from combustibles: the embers in it stay hot for a long time.` },
+      { title: `Maintenance`, body: `Clean the chimney and the stove regularly, more often with wet fuel and when running the stove in a smoldering mode (more creosote forms in these conditions). A drop in draft, or smoke when the door is opened is a reason to stop. Keep a fire extinguisher nearby.` },
+      { title: `Chimney fire (roaring noise, sparks from the pipe)`, body: `Shut off the air to the firebox, do not pour water on it, get everyone out, call 101 or 112. Before using the stove again, have it inspected by a qualified specialist.` },
+      { title: `Qualified specialist`, body: `Involve a qualified specialist in the design, the critical welded joints, the chimney installation and the acceptance inspection, especially in a wooden house or where the chimney passes through the roof.` },
+    ],
+  },
+};
+
+// Нотатка для DXF (затверджено власником). ЛИШЕ ASCII й однакова для обох мов: R12 не знає UTF-8, у файлі немає
+// кодової сторінки, тож кирилиця в DXF перетворилась би на «кракозябри». Без `%` і переносів рядка (див. safety.js).
+export const SAFETY_DXF_NOTE = 'ESTIMATE ONLY - NOT A CERTIFIED DESIGN. READ THE GENERAL SAFETY INSTRUCTION BEFORE BUILDING.';

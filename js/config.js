@@ -344,8 +344,9 @@ export function normalizeConfig(cfg) {
   cfg.chimney.outlet = CONFIG_ENUMS['chimney.outlet'].includes(cfg.chimney.outlet) ? cfg.chimney.outlet : 'top';
   cfg.chimney.route = CONFIG_ENUMS['chimney.route'].includes(cfg.chimney.route) ? cfg.chimney.route : 'up';
   // Горизонтальний одностінний патрубок від печі до вертикалі. 15–150 см —
-  // фізичні межі UI; норма (СНиП 41-01/ДБН, NFPA 211) радить ≤40 см, тому
-  // довший патрубок дає попередження CONNECTOR_LONG, а не мовчазний клемп.
+  // фізичні межі UI; практична рекомендація — ≤ CONNECTOR_MAX_CM (thresholds.js,
+  // 40 см): довша горизонталь гірше тягне й збирає сажу. Тому довший патрубок
+  // дає попередження CONNECTOR_LONG, а не мовчазний клемп. Це НЕ вимога норми.
   cfg.chimney.connectorLengthCm = clamp(Math.round(safeNum(cfg.chimney.connectorLengthCm, 30)), 15, 150);
 
   cfg.combustion ??= {};
@@ -834,8 +835,9 @@ export function validateConfig(cfg) {
   if (cfg.chimney.outlet === 'rear' && !rear.fits) {
     errors.push({ code: 'REAR_OUTLET_NO_ROOM', values: { height: cfg.dimensions.heightCm, need: +(rear.yCm + rear.collarR + steelCm).toFixed(1) } });
   }
-  // Норму патрубка (~0.4 м) перевіряє PhysicsModel (попередження CONNECTOR_LONG);
-  // тут його НЕ дублюємо — інакше панель показувала те саме двічі.
+  // Довжину патрубка відносно практичної рекомендації (~0.4 м) перевіряє PhysicsModel
+  // (попередження CONNECTOR_LONG); тут його НЕ дублюємо — інакше панель показувала
+  // те саме двічі.
   // Задній тепловий екран доводиться обрізати під комір — у цьому місці
   // одностінна труба лишається без екрана, тож потрібен відступ від стіни.
   if (cfg.chimney.outlet === 'rear' && cfg.visibility && cfg.visibility.shields) {

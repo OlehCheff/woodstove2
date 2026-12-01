@@ -6,7 +6,7 @@
 export const EFFICIENCY_LOW_PCT = 58;   // INEFFICIENT_MODE: ККД < 58 % (крім overnight)
 export const CREOSOTE_WARN_C = 150;     // CREOSOTE_RISK warn: вихід труби < 150 °C
 export const CREOSOTE_DANGER_C = 100;   // CREOSOTE_RISK danger: вихід труби < 100 °C
-export const CONNECTOR_MAX_CM = 40;     // CONNECTOR_LONG: горизонтальний патрубок > 40 см
+export const CONNECTOR_MAX_CM = 40;     // CONNECTOR_LONG: горизонтальний патрубок > 40 см (практична рекомендація, НЕ вимога норми)
 export const STEEL_THIN_MM = 4;         // OVERHEAT_RISK / STEEL_OVERHEAT: сталь ≤ 4 мм
 export const BLANK_ALLOWANCE = 1.12;    // BOM: запас площі заготовок (×1.12 = +12 %), НЕ розкладка
 export const BLANK_ALLOWANCE_PCT = Math.round((BLANK_ALLOWANCE - 1) * 100); // для текстів/CSV

@@ -712,7 +712,7 @@ export function buildStove(cfg, cache = new Map()) {
     }
   }
 
-  // Теплові зони — окремий напівпрозорий шар; колір задає Physics v4 з app.js.
+  // Теплові зони — окремий напівпрозорий шар; колір задає PhysicsModel (app.js, temperatures.js).
   const thermalZones = new THREE.Group(); thermalZones.name = 'thermalZones';
   const zoneMat = () => new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide });
   const zoneFirebox = new THREE.Mesh(new THREE.BoxGeometry(Math.max(10, innerW * 0.9), Math.max(8, baffleY - steelT * 2), Math.max(10, innerD * 0.85)), zoneMat());

@@ -13,6 +13,7 @@ import { requiredPowerKw, sizeStoveForPower, evaluateRoom, PURPOSES, OVERSIZE_RA
 import { computeTestBurnCore, checkTestBurnPlausibility } from '../js/test-burn.js';
 import { TB_TXT } from '../js/i18n.js';
 import * as TH from '../js/thresholds.js';
+import { MODEL_TEMPS, USER_TEMPS, HIDDEN_TEMP_METRICS } from '../js/temperatures.js';
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const round = (v, d = 1) => Math.round(v * 10 ** d) / 10 ** d;
@@ -762,7 +763,7 @@ for (const name of Object.keys(MODEL_PRESETS)) for (const m of ['start-up', 'low
   const longRun = clone(c); longRun.chimney.connectorLengthCm = 150;
   ok(PhysicsModel.evaluate(longRun).warnings.some((wn) => wn.code === 'CONNECTOR_LONG'), 'connector over 40 cm raises CONNECTOR_LONG');
   ok(!validateConfig(longRun).warnings.some((wn) => wn.code === 'CONNECTOR_LONG'), 'CONNECTOR_LONG is shown once (physics), not duplicated by validateConfig');
-  ok(!PhysicsModel.evaluate(c).warnings.some((wn) => wn.code === 'CONNECTOR_LONG'), 'default 30 cm connector is within the norm', JSON.stringify({ L: c.chimney.connectorLengthCm }));
+  ok(!PhysicsModel.evaluate(c).warnings.some((wn) => wn.code === 'CONNECTOR_LONG'), 'default 30 cm connector is within the practical recommendation (no CONNECTOR_LONG)', JSON.stringify({ L: c.chimney.connectorLengthCm }));
   // Верхній вихід прямо вгору взагалі не має горизонталі — попередження не буде.
   const topLong = clone(longRun); topLong.chimney.outlet = 'top'; topLong.chimney.route = 'up';
   ok(!PhysicsModel.evaluate(topLong).warnings.some((wn) => wn.code === 'CONNECTOR_LONG'), 'top/up ignores connector length entirely');
@@ -2700,7 +2701,7 @@ for (const name of Object.keys(MODEL_PRESETS)) for (const m of ['start-up', 'low
     // друк: статичний скрипт звіту (з знімком і без)
     /^const printJs = dataUrl \? raw\(`<script>document\.getElementById\('repImg'\)[^`]*`\) : raw\('<script>window\.print\(\)<\\\/script>'\);$/,
   ];
-  const jsFiles = ['app.js', 'autodesign.js', 'bom.js', 'calibration.js', 'config.js', 'exporters.js', 'journal.js', 'persist.js', 'physics-model.js', 'production.js', 'room.js', 'test-burn.js', 'sanitize.js', 'stove-builder.js', 'toast.js', 'i18n.js', 'thresholds.js'];
+  const jsFiles = ['app.js', 'autodesign.js', 'bom.js', 'calibration.js', 'config.js', 'exporters.js', 'journal.js', 'persist.js', 'physics-model.js', 'production.js', 'room.js', 'safety.js', 'temperatures.js', 'test-burn.js', 'sanitize.js', 'stove-builder.js', 'toast.js', 'i18n.js', 'thresholds.js'];
   for (const f of jsFiles) {
     const bad = findUnsafeSinks(readJs(f), { allowRaw: f === 'app.js' ? RAW_ALLOW : [] });
     ok(bad.length === 0, `js/${f}: no unescaped HTML sinks`, bad.join('; '));
@@ -2865,7 +2866,7 @@ for (const name of Object.keys(MODEL_PRESETS)) for (const m of ['start-up', 'low
   }
   ok(tbStray.length === 0, 'TB_TXT: усі числа йдуть із values (поріг «100 %» = фізична межа ККД)', JSON.stringify(tbStray));
   ok(WARN_TXT.uk.INEFFICIENT_MODE.includes(`< ${TH.EFFICIENCY_LOW_PCT}%`) && WARN_TXT.en.INEFFICIENT_MODE.includes(`< ${TH.EFFICIENCY_LOW_PCT}%`), 'INEFFICIENT_MODE: текст містить поріг із константи');
-  ok(WARN_TXT.uk.CREOSOTE_RISK(120).includes(`< ${TH.CREOSOTE_WARN_C}°C`) && WARN_TXT.uk.CONNECTOR_LONG(50).includes(`> ${TH.CONNECTOR_MAX_CM} см`) && WARN_TXT.uk.SECONDARY_INTAKE_LOW(10).includes(`< ${INTAKE_MIN_STOP_PCT} %`), 'CREOSOTE/CONNECTOR/INTAKE: тексти беруть пороги з констант');
+  ok(WARN_TXT.uk.CREOSOTE_RISK(120).includes(`< ${TH.CREOSOTE_WARN_C}°C`) && WARN_TXT.uk.CONNECTOR_LONG(50).includes(`~${TH.CONNECTOR_MAX_CM} см`) && WARN_TXT.uk.SECONDARY_INTAKE_LOW(10).includes(`< ${INTAKE_MIN_STOP_PCT} %`), 'CREOSOTE/CONNECTOR/INTAKE: тексти беруть пороги з констант');
   // Статичні повідомлення моделі збігаються з текстами uk (однакові числа).
   const diffMsg = [];
   for (const { e } of cells) for (const w of e.warnings) if (typeof WARN_TXT.uk[w.code] === 'string' && w.message !== WARN_TXT.uk[w.code]) diffMsg.push(w.code);
@@ -3077,6 +3078,643 @@ function names0() { return Object.keys(MODEL_PRESETS); }
   ok(/getElementById\('exportDrawing'\)\.addEventListener\('click', exportDrawingSvg\)/.test(appSrc3) && /function exportDrawingSvg\(\) \{\s*const svg = buildDrawingSVG\(config, lang\);\s*downloadBlob\(/.test(appSrc3), 'exportDrawing: кнопка завантажує SVG-файл (не оверлей)');
   const svgText = buildDrawingSVG(base, 'uk');
   ok(/^<svg/.test(svgText.trim()) && svgText.includes(String(base.dimensions.widthCm * 10)) && svgText.length > 2000, 'buildDrawingSVG: непорожній SVG із шириною печі в мм');
+}
+
+// Фаза 3, кластер N «без назв норм». Рішення власника: у застосунку й документації лише загальне
+// «чинні пожежні та будівельні норми», а 40 см патрубка (CONNECTOR_MAX_CM) - практична рекомендація
+// (довга горизонталь гірше тягне й збирає сажу), а не вимога норми.
+{
+  const { readdirSync } = await import('node:fs');
+  const { TOUR } = await import('../js/i18n.js');
+  const root = new URL('../', import.meta.url);
+  const readRoot = (f) => readFileSync(new URL(f, root), 'utf8');
+  const listDir = (dir, ext) => readdirSync(new URL(dir, root)).filter((f) => f.endsWith(ext)).sort().map((f) => dir + f);
+
+  // (1) Назви конкретних нормативних документів безпеки монтажу. Скануємо js/*.js, css/*.css, index.html,
+  // README.md, REPORT.md, AGENTS.md (нові модулі js/ підхоплюються самі, список файлів не веде ніхто).
+  // docs/ НЕ скануємо навмисно: ROADMAP.md, qa-report-* і archive/ - історичні записи аудиту (ROADMAP.md
+  // дослівно цитує тодішню знахідку з цими назвами), їх не переписують. tests/ теж поза сканом: тут сам
+  // шаблон мусить містити ці назви. Виробничі посилання шару G (ISO 2768, ISO 13920, ISO 2553, EN 1993-1-2)
+  // шаблон не зачіпає.
+  const NORM_NAMES = /СНиП|СНіП|SNiP|NFPA|ДБН|DBN/i;
+  const scanned = [...listDir('js/', '.js'), ...listDir('css/', '.css'), 'index.html', 'README.md', 'REPORT.md', 'AGENTS.md'];
+  const normHits = [];
+  for (const f of scanned) readRoot(f).split('\n').forEach((line, i) => { if (!/sha384-/.test(line) && NORM_NAMES.test(line)) normHits.push(`${f}:${i + 1}`); });
+  ok(scanned.length > 20 && normHits.length === 0, 'немає назв конкретних нормативних документів монтажу (js, css, index.html, README, REPORT, AGENTS; docs/ історичні - поза сканом)', JSON.stringify(normHits));
+  ok(['СНиП 41-01-2003', 'снип', 'ДБН В.2.5-67', 'NFPA 211', 'nfpa', 'SNiP 2.04', 'DBN'].every((s) => NORM_NAMES.test(s)) && !NORM_NAMES.test('ISO 2768-mK, ISO 13920-BF, EN 1993-1-2, чинні пожежні та будівельні норми'),
+    'шаблон назв норм ловить назви (будь-який регістр) і не чіпає ISO/EN шару G та загальне «чинні норми»');
+
+  // (2) Слова «норма/норму» щодо патрубка (коментарі, документи, тексти). Загальне посилання на «чинні
+  // (місцеві, національні, відповідні; пожежні та будівельні) норми» дозволене - його вилучаємо перед
+  // перевіркою. \b з кирилицею не працює, тому форми слова явні: «нормалізація/нормальний» не збігаються.
+  const NORM_WORD = '(?<![\\p{L}])норм(?:а|у|и|і|ою|ами|ам)?(?![\\p{L}])';
+  const GENERIC_CODES = /(?:чинн|місцев|національн|відповідн)\p{L}*\s+(?:пожежн\p{L}*\s+та\s+будівельн\p{L}*\s+)?норм\p{L}*/giu;
+  const CONNECTOR_NORM = new RegExp(`${NORM_WORD}[^.\\n]{0,40}патруб|патруб[^.\\n]{0,40}${NORM_WORD}`, 'iu');
+  const connectorNormClaim = (s) => CONNECTOR_NORM.test(s.replace(GENERIC_CODES, ''));
+  ok(['// Норму патрубка (~0.4 м) перевіряє PhysicsModel', '// Норма патрубка печі ~0.4 м; довша горизонталь', 'CONNECTOR_LONG (патрубок > 40 см — норма печі за', 'Патрубок 50 см перевищує норму ~40 см для печі.'].every(connectorNormClaim)
+    && !['Відступи до горючого — за чинними пожежними та будівельними нормами. Патрубок', 'за чинними нормами; патрубок', 'патрубок: відступи за місцевими нормами', 'нормалізований конфіг, патрубок'].some(connectorNormClaim),
+    'детектор «норма патрубка»: ловить старі формулювання, не чіпає «чинні/місцеві норми» і «нормалізація»');
+  const claimHits = [];
+  for (const f of scanned) readRoot(f).split('\n').forEach((line, i) => { if (connectorNormClaim(line)) claimHits.push(`${f}:${i + 1}`); });
+  ok(claimHits.length === 0, 'жодного «норма/норму» щодо патрубка в js, index.html, README, REPORT, AGENTS', JSON.stringify(claimHits));
+
+  // (3) Жоден UI-текст (усі словники uk/en, тур теж) не називає поріг патрубка нормою, вимогою чи
+  // стандартом. Перевіряємо тексти CONNECTOR_LONG і будь-який текст, де згадано число порогу з одиницею
+  // (40 см / 40 cm - беремо з CONNECTOR_MAX_CM). Функції-тексти викликаємо з числом і з «усе-число» об'єктом.
+  const argObj = new Proxy({}, { get: () => 123457 });
+  const render = (fn) => { for (const a of [123457, argObj]) { try { return String(fn(a)); } catch { /* пробуємо інший аргумент */ } } return ''; };
+  const allTexts = [];
+  const collect = (path, v) => {
+    if (typeof v === 'string') allTexts.push([path, v]);
+    else if (typeof v === 'function') allTexts.push([path, render(v)]);
+    else if (Array.isArray(v)) v.forEach((x, i) => collect(`${path}[${i}]`, x));
+    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) collect(`${path}.${k}`, x);
+  };
+  for (const [n, d] of [['STR', STR], ['PROD_TXT', PROD_TXT], ['TB_TXT', TB_TXT], ['WARN_TXT', WARN_TXT], ['VALIDATION_TXT', VALIDATION_TXT], ['OUTLET_TXT', OUTLET_TXT], ['TOUR', TOUR]]) collect(n, d);
+  const ABOUT_THRESHOLD = new RegExp(`(?<![\\d.,])${TH.CONNECTOR_MAX_CM} ?(?:см|cm)`, 'i');
+  const NORMISH = /норм|norm|standard|стандарт|вимог|requirement|regulation|limit/i;
+  const aboutConnector = allTexts.filter(([p, s]) => /\.CONNECTOR_LONG$/.test(p) || ABOUT_THRESHOLD.test(s));
+  const normClaims = aboutConnector.filter(([, s]) => NORMISH.test(s.replace(GENERIC_CODES, ''))).map(([p]) => p);
+  ok(allTexts.length > 300 && aboutConnector.length >= 4 && normClaims.length === 0, `жоден UI-текст не називає поріг патрубка (${TH.CONNECTOR_MAX_CM} см) нормою, вимогою чи стандартом (текстів: ${allTexts.length}, про патрубок: ${aboutConnector.length})`, JSON.stringify(normClaims));
+
+  // (4) CONNECTOR_LONG: одне формулювання в моделі, WARN_TXT і VALIDATION_TXT (мертвий, але обов'язковий
+  // запис); число береться з константи, довжина - з метрики; про відступи лише загальне «чинні норми».
+  const lc = designInternals(normalizeConfig(clone(defaultConfig)));
+  lc.chimney.outlet = 'rear'; lc.chimney.connectorLengthCm = 150;
+  const lcEval = PhysicsModel.evaluate(lc);
+  const lcWarn = lcEval.warnings.find((w) => w.code === 'CONNECTOR_LONG');
+  const cm = lcEval.metrics.connectorCm;
+  const T = { phys: lcWarn ? lcWarn.message : '', warnUk: WARN_TXT.uk.CONNECTOR_LONG(cm), warnEn: WARN_TXT.en.CONNECTOR_LONG(cm), valUk: VALIDATION_TXT.uk.CONNECTOR_LONG({ length: cm }), valEn: VALIDATION_TXT.en.CONNECTOR_LONG({ length: cm }) };
+  ok(Boolean(lcWarn) && cm === 150, 'CONNECTOR_LONG емітується для заднього виходу 150 см, метрика connectorCm = 150', String(cm));
+  ok(T.phys === T.warnUk && T.valUk === T.warnUk && T.valEn === T.warnEn, 'CONNECTOR_LONG: повідомлення моделі = WARN_TXT.uk = VALIDATION_TXT.uk, а en-тексти збігаються (без дрейфу копій)', JSON.stringify(T));
+  ok(Object.values(T).every((s) => s.includes(`~${TH.CONNECTOR_MAX_CM} `) && s.includes(String(cm))), 'CONNECTOR_LONG: поріг ~40 береться з CONNECTOR_MAX_CM, довжина патрубка - з метрики');
+  ok(/практичн\p{L}* рекомендац/iu.test(T.warnUk) && /practical recommendation/i.test(T.warnEn) && !/[А-Яа-яІіЇїЄєҐґ]/.test(T.warnEn + T.valEn), 'CONNECTOR_LONG: «практична рекомендація» в uk і en, en без кирилиці');
+  ok(/відступи до горючого — за чинними пожежними та будівельними нормами/i.test(T.warnUk) && /clearances to combustibles — follow the current fire and building codes/i.test(T.warnEn), 'CONNECTOR_LONG: про відступи до горючого лише загальне «чинні пожежні та будівельні норми»');
+
+  // (5) Документи: опис CONNECTOR_LONG у REPORT і правило в AGENTS.
+  const reportSrc = readRoot('REPORT.md');
+  const ri = reportSrc.indexOf('`CONNECTOR_LONG` (');
+  ok(ri > 0 && /практичну рекомендацію/.test(reportSrc.slice(ri, ri + 500)) && !/норма печі/.test(reportSrc), 'REPORT: CONNECTOR_LONG описано як практичну рекомендацію, а не норму');
+  ok(/не посилатися на назви конкретних нормативних документів безпеки монтажу/i.test(readRoot('AGENTS.md')), 'AGENTS.md: загальне правило «без назв конкретних нормативних документів»');
+}
+
+// Фаза 3, кластер S «Загальна інструкція з безпеки». Єдине джерело тексту: SAFETY_TXT у js/i18n.js, а js/safety.js
+// лише віддає його (структура, простий текст, безпечний HTML) для екрана, друку, SVG, DXF і повідомлення про чуже
+// посилання. Еталон APPROVED_UK нижче - ЗАТВЕРДЖЕНИЙ ВЛАСНИКОМ український текст: він навмисно лежить у тесті окремою
+// копією, щоб будь-яка правка тексту без рішення власника валила тест. Годинника в перевірках немає.
+{
+  const { SAFETY_TXT, SAFETY_DXF_NOTE } = await import('../js/i18n.js');
+  const SF = await import('../js/safety.js');
+  const { esc, isSafeHtml } = await import('../js/html.js');
+  const { readdirSync } = await import('node:fs');
+  const root = new URL('../', import.meta.url);
+  const readRoot = (f) => readFileSync(new URL(f, root), 'utf8');
+  const cyr = /[А-Яа-яІіЇїЄєҐґʼ]/;
+
+  const APPROVED_UK = {
+    heading: `Загальна інструкція з безпеки`,
+    shortLine: `Розрахунок — спрощена модель з оціночними константами: це не проєкт, не експертиза і не сертифікація. Реальні значення відрізняються (вологість дров, тяга, погода, якість виготовлення). Перед будівництвом і монтажем прочитайте «Загальну інструкцію з безпеки».`,
+    sharedExtra: `Це конфігурація з чужого посилання, вона не перевірена. Перевірте всі розміри й параметри самі.`,
+    statusTitle: `Статус розрахунку`,
+    status: `Це спрощена модель з оціночними константами, а не проєкт, експертиза чи сертифікація. Відповідальність за конструкцію, монтаж і експлуатацію лежить на тому, хто будує й користується піччю.`,
+    sections: [
+      { title: `Місце`, body: `З'ясуйте, чи дозволено тверде паливо у вашій будівлі й приміщенні (багатоквартирний, дерев'яний чи каркасний дім, гараж, майстерня) і чи потрібні узгодження. Піч має бути доступна для огляду й чищення.` },
+      { title: `Відступи до горючого`, body: `Універсальної цифри немає: вона залежить від температури печі й труби, екранів, повітряних зазорів і матеріалу стіни. У міжнародній практиці її добирають так, щоб сусідня горюча поверхня не нагрівалась вище приблизно 85 °C (при 20 °C у кімнаті). Заводським приладам це підтверджує випробування виробника, а саморобна піч його не має. Тому беріть запас, ставте негорючі екрани з повітряним зазором і міряйте нагрів під час пробних розпалів. Вимоги — за чинними в Україні пожежними та будівельними нормами.` },
+      { title: `Підлога`, body: `Негорюча основа під піччю та перед топковими дверцятами, яка ловить жар. Врахуйте масу печі й футеровки та несучу здатність перекриття.` },
+      { title: `Димохід`, body: `Окремий для кожної печі; не вентиляційний канал і не спільний із газовим приладом. Короткий горизонтальний патрубок, мінімум колін, герметичні з'єднання, доступ для чищення, оголовок від опадів. Крізь стелю, стіни й дах — лише через ізольовану проходку з негорючим заповненням; гарячу одностінну трубу не ховати в конструкціях.` },
+      { title: `Повітря і CO`, body: `Піч спалює повітря приміщення, тож потрібен приплив свіжого. Не вмикайте потужну витяжку, поки горить піч: вона може вивернути тягу й вигнати дим і CO в кімнату. Поставте сигналізатори CO і диму (у приміщенні з піччю та в спальнях) і перевіряйте їх. Не перекривайте тягу, поки в топці є жар.` },
+      { title: `Перші розпали`, body: `Починайте з малих закладок, збільшуйте поступово: сохне футеровка, проявляються дефекти. Не лишайте піч без нагляду, шукайте дим на швах, міряйте температуру стін, підлоги й екранів поруч. Нагрівся горючий матеріал чи дим у кімнаті — гасіть і шукайте причину.` },
+      { title: `Паливо`, body: `Добре просушені дрова: вологі дають сажу, креозот і менше тепла. Не спалюйте сміття, пластик, фарбовану чи оброблену деревину; не розпалюйте горючими рідинами.` },
+      { title: `Щоденне користування`, body: `Горюче (одяг, меблі, дрова) тримайте подалі. Корпус і скло дуже гарячі: огороджуйте від дітей і тварин. Золу — у металеву ємність із кришкою, подалі від горючого: жар у ній тримається довго.` },
+      { title: `Обслуговування`, body: `Регулярно чистьте димохід і піч, частіше на вологому паливі й тліючих режимах (там більше креозоту). Падіння тяги чи дим при відкритті дверцят — привід зупинитися. Тримайте поруч вогнегасник.` },
+      { title: `Пожежа в димоході (гул, іскри з труби)`, body: `Перекрийте повітря в топку, не заливайте водою, виведіть людей, телефонуйте 101 або 112. Перед повторним використанням — перевірка фахівцем.` },
+      { title: `Фахівець`, body: `Залучайте його до проєкту, відповідальних зварних вузлів, монтажу димоходу й приймання, особливо в дерев'яному будинку чи при проходці через дах.` },
+    ],
+  };
+  const APPROVED_DXF_NOTE = 'ESTIMATE ONLY - NOT A CERTIFIED DESIGN. READ THE GENERAL SAFETY INSTRUCTION BEFORE BUILDING.';
+  const NUMBERS_ALLOWED = ['101', '112', '20', '85'];
+
+  // Усі рядки тексту мовою (заголовок, статус, назви й тіла розділів) - для перевірок чисел, назв норм тощо.
+  const textsOf = (d) => [d.heading, d.shortLine, d.sharedExtra, d.statusTitle, d.status, ...d.sections.flatMap((s) => [s.title, s.body])];
+  const numbersOf = (strs) => strs.flatMap((s) => s.match(/\d+/g) || []).sort();
+
+  // (1) Український текст у коді дослівно дорівнює затвердженому: структура, 11 розділів, заголовки й тіла.
+  {
+    const uk = SAFETY_TXT.uk;
+    const diff = [];
+    for (const k of ['heading', 'shortLine', 'sharedExtra', 'statusTitle', 'status']) if (uk[k] !== APPROVED_UK[k]) diff.push(k);
+    if (uk.sections.length !== 11) diff.push(`sections.length=${uk.sections.length}`);
+    APPROVED_UK.sections.forEach((s, i) => { for (const k of ['title', 'body']) if (!uk.sections[i] || uk.sections[i][k] !== s[k]) diff.push(`sections[${i}].${k}`); });
+    ok(diff.length === 0, 'SAFETY_TXT.uk дослівно дорівнює тексту, затвердженому власником (heading, shortLine, sharedExtra, statusTitle, status, 11 розділів)', JSON.stringify(diff));
+    ok(JSON.stringify(Object.keys(uk).sort()) === JSON.stringify(Object.keys(APPROVED_UK).sort()) && uk.sections.every((s) => JSON.stringify(Object.keys(s).sort()) === '["body","title"]'), 'SAFETY_TXT.uk: структура без зайвих полів (лише heading, shortLine, sharedExtra, statusTitle, status, sections[{title, body}])');
+    ok(SAFETY_DXF_NOTE === APPROVED_DXF_NOTE && SF.safetyDxfNote() === APPROVED_DXF_NOTE, 'нотатка DXF дослівно дорівнює затвердженій константі');
+    ok(STR.uk.secSafety === 'Монтаж і безпека' && STR.en.secSafety === 'Installation and safety', 'назва блоку «Монтаж і безпека» є в обох словниках');
+  }
+
+  // (2) Паритет uk/en і сутність англійського тексту: ті самі ключі, 11 непорожніх розділів, без кирилиці.
+  {
+    const { uk, en } = SAFETY_TXT;
+    ok(JSON.stringify(Object.keys(uk).sort()) === JSON.stringify(Object.keys(en).sort()) && en.sections.length === uk.sections.length && en.sections.length === 11
+      && en.sections.every((s) => JSON.stringify(Object.keys(s).sort()) === '["body","title"]'), 'SAFETY_TXT: паритет ключів uk/en, по 11 розділів із title і body');
+    ok(textsOf(uk).every((s) => typeof s === 'string' && s.trim().length > 3) && textsOf(en).every((s) => typeof s === 'string' && s.trim().length > 3), 'SAFETY_TXT: жодного порожнього рядка в uk і en');
+    ok(!textsOf(en).some((s) => cyr.test(s)) && !cyr.test(SAFETY_DXF_NOTE) && textsOf(uk).every((s, i) => s !== textsOf(en)[i]), 'англійський текст безпеки без кирилиці й справді перекладений');
+    // Вірність англійського тексту: ключові твердження й числа на своїх місцях (а не просто «якийсь текст»).
+    ok(/not a design/i.test(en.shortLine) && /not a certification/i.test(en.shortLine) && /General safety instruction/.test(en.shortLine) && /certification/i.test(en.status) && /someone else's link/.test(en.sharedExtra), 'EN: короткий рядок, статус і додаток чужого посилання передають зміст (не проєкт, не експертиза, не сертифікація; чуже посилання)');
+    ok(/85 °C/.test(en.sections[1].body) && /20 °C/.test(en.sections[1].body) && /101/.test(en.sections[9].body) && /112/.test(en.sections[9].body) && /85 °C/.test(uk.sections[1].body) && /20 °C/.test(uk.sections[1].body) && /101/.test(uk.sections[9].body) && /112/.test(uk.sections[9].body), 'числа 85 °C, 20 °C (відступи) і 101, 112 (пожежа в димоході) є в обох мовах на своїх місцях');
+    ok(/\bCO\b/.test(en.sections[4].title) && /\bCO\b/.test(uk.sections[4].title) && /fire and building codes/.test(en.sections[1].body) && /пожежними та будівельними нормами/.test(uk.sections[1].body), 'EN/UK: розділ «Повітря і CO» і загальне «чинні пожежні та будівельні норми» у відступах');
+  }
+
+  // (3) Числа: у всіх текстах (uk і en) лише 85, 20, 101, 112; нумерація 1..11 з'являється тільки при показі.
+  {
+    for (const lang of ['uk', 'en']) {
+      ok(JSON.stringify(numbersOf(textsOf(SAFETY_TXT[lang]))) === JSON.stringify(NUMBERS_ALLOWED), `SAFETY_TXT.${lang}: єдині числа в тексті - 85, 20, 101, 112 (жодних доданих чи змінених)`, JSON.stringify(numbersOf(textsOf(SAFETY_TXT[lang]))));
+      // Простий текст із нумерацією: після зняття «N. » перед назвою розділу лишаються лише дозволені числа.
+      const plain = SF.safetyPlainText(lang);
+      const lines = plain.split('\n');
+      const numbered = lines.map((l) => l.match(/^(\d+)\. /)).filter(Boolean).map((m) => +m[1]);
+      ok(JSON.stringify(numbered) === JSON.stringify([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]), `${lang}: простий текст нумерує розділи 1..11 по порядку`, JSON.stringify(numbered));
+      const stripped = lines.map((l) => l.replace(/^\d+\. /, ''));
+      ok(JSON.stringify(numbersOf(stripped)) === JSON.stringify(NUMBERS_ALLOWED), `${lang}: у простому тексті, крім нумерації, лише 85, 20, 101, 112`);
+    }
+  }
+
+  // (4) Назв нормативних документів немає в тексті безпеки (суворіше за глобальний скан: ще й стандарти ISO/EN, ДСТУ, ГОСТ).
+  {
+    // \b з кирилицею не працює (напр. «ДСТУ» зловило б «Відступи»), тож кириличні назви обкладено lookaround-ами.
+    const NORM_NAMES_S = /(?<![\p{L}])(?:СНиП|СНіП|ДБН|ДСТУ|ГОСТ)(?![\p{L}])|\b(?:SNiP|NFPA|DBN)\b|\bISO\b|\bEN\s?\d/iu;
+    const all = ['uk', 'en'].flatMap((l) => textsOf(SAFETY_TXT[l])).concat([SAFETY_DXF_NOTE, ...['uk', 'en'].map((l) => String(SF.safetyHtml(l))), ...['uk', 'en'].map((l) => SF.safetyPlainText(l))]);
+    const named = all.filter((s) => NORM_NAMES_S.test(s));
+    ok(named.length === 0 && ['NFPA 211', 'ДБН В.2.5-67', 'снип 41-01', 'ДСТУ 4000', 'ГОСТ 1', 'EN 13240', 'ISO 2768'].every((s) => NORM_NAMES_S.test(s)) && !NORM_NAMES_S.test('Відступи до горючого: чинними в Україні пожежними та будівельними нормами'), 'у тексті безпеки (uk, en, HTML, простий текст, DXF) немає назв нормативних документів, лише загальне «чинні пожежні та будівельні норми»', JSON.stringify(named.map((s) => s.slice(0, 60))));
+  }
+
+  // (5) Структура і простий текст з js/safety.js.
+  {
+    const d = SF.safetyData('uk');
+    ok(d.heading === APPROVED_UK.heading && d.shortLine === APPROVED_UK.shortLine && d.sharedExtra === APPROVED_UK.sharedExtra && d.statusTitle === APPROVED_UK.statusTitle && d.status === APPROVED_UK.status
+      && d.sections.length === 11 && d.sections.every((s, i) => s.n === i + 1 && s.title === APPROVED_UK.sections[i].title && s.body === APPROVED_UK.sections[i].body), 'safetyData(uk): структура з нумерацією 1..11 і затвердженим текстом');
+    ok(SF.safetyData('xx').shortLine === APPROVED_UK.shortLine && SF.safetyData().heading === APPROVED_UK.heading && SF.safetyShortLine('en') === SAFETY_TXT.en.shortLine, 'safetyData/safetyShortLine: невідома мова -> українська, en віддає англійський текст');
+    const plain = SF.safetyPlainText('uk');
+    ok(plain.startsWith(`${APPROVED_UK.heading}\n\n${APPROVED_UK.statusTitle}\n${APPROVED_UK.status}\n\n1. ${APPROVED_UK.sections[0].title}\n${APPROVED_UK.sections[0].body}`) && plain.includes(`11. ${APPROVED_UK.sections[10].title}\n${APPROVED_UK.sections[10].body}`) && !/<|&[a-z#]/.test(plain), 'safetyPlainText: заголовок, статус, розділи «N. Назва» з тілами дослівно, без розмітки');
+  }
+
+  // (6) Безпечний HTML: екранування, повна інструкція на екрані й у друку, XSS.
+  {
+    for (const lang of ['uk', 'en']) {
+      const d = SAFETY_TXT[lang];
+      const ui = SF.safetyHtml(lang), pr = SF.safetyPrintHtml(lang);
+      const uiS = String(ui), prS = String(pr);
+      const hasAll = (s) => textsOf(d).filter((x) => ![d.shortLine, d.sharedExtra].includes(x)).every((x) => s.includes(esc(x)));
+      ok(isSafeHtml(ui) && isSafeHtml(pr) && hasAll(uiS) && hasAll(prS), `${lang}: безпечний HTML екрана й друку містить заголовок, статус і всі 11 розділів (екрановані)`);
+      ok((uiS.match(/<li>/g) || []).length === 11 && (prS.match(/<li>/g) || []).length === 11 && /<ol class="safety-list">/.test(uiS) && uiS.startsWith('<h2 class="safety-h">') && prS.includes('<h2 class="safety-h">'), `${lang}: 11 пунктів нумерованого списку; заголовок h2 (над ним лише h1) і на екрані, і у звіті`);
+      ok(prS.startsWith('<section class="safety-print" style="page-break-before:always;break-before:page">') && prS.endsWith('</section>') && !uiS.includes('page-break'), `${lang}: друк - окрема сторінка (розрив сторінки в самому елементі), екранний блок без розриву`);
+      ok(!/[<>]/.test(uiS.replace(/<\/?(h[23]|p|b|br|ol|li|section)\b[^>]*>/g, '')) && !/[<>]/.test(prS.replace(/<\/?(h[23]|p|b|br|ol|li|section)\b[^>]*>/g, '')), `${lang}: у HTML лише дозволені теги, дані без сирих < >`);
+      ok(String(SF.safetyShortPrintHtml(lang)).includes(esc(d.shortLine)) && /^<p class="safety-short" style="[^"<>]*">/.test(String(SF.safetyShortPrintHtml(lang))), `${lang}: короткий рядок для друку - один абзац зі стилями й екранованим текстом`);
+    }
+    ok(String(SF.safetyHtml('uk')).includes('З&#39;ясуйте') && !String(SF.safetyHtml('uk')).includes("З'ясуйте"), 'апостроф у тексті екранується (&#39;), а не лишається сирим');
+    // XSS: ворожі дані в будь-якому полі структури не стають розміткою.
+    const evil = `"><img src=x onerror="window.__xss=1"><script>window.__xss=2</script>'\`&`;
+    const hostile = { heading: evil, statusTitle: evil, status: evil, sections: [{ n: 1, title: evil, body: evil }, { n: 2, title: '</li></ol><b>', body: `<a href="javascript:1">` }] };
+    const hs = String(SF.renderSafetyHtml(hostile)) + String(SF.renderSafetyHtml(hostile, { print: true }));
+    ok(!/<(?:img|script|a)\b/i.test(hs) && !/\bonerror\s*=\s*"/.test(hs) && !/javascript:1"/.test(hs) && hs.includes('&lt;img') && hs.includes('&lt;script') && hs.includes('&quot;&gt;') && (hs.match(/<li>/g) || []).length === 4, 'XSS: ворожі heading/статус/назви/тіла розділів екрануються у всіх полях (екран і друк), зайвих тегів і атрибутів немає');
+    ok(String(SF.renderSafetyHtml({ heading: 'h', statusTitle: 's', status: 't' })).includes('<ol class="safety-list"></ol>'), 'renderSafetyHtml без розділів не падає');
+  }
+
+  // (7) Перенесення рядків для SVG.
+  {
+    ok(JSON.stringify(SF.wrapText('aa bb cc dd', 5)) === '["aa bb","cc dd"]' && JSON.stringify(SF.wrapText('x'.repeat(30) + ' ab', 10)) === JSON.stringify(['x'.repeat(30), 'ab']) && SF.wrapText('', 20).length === 0 && SF.wrapText(undefined, 20).length === 0 && JSON.stringify(SF.wrapText('  a   b  ', 20)) === '["a b"]', 'wrapText: за словами, довге слово лишається цілим, порожній вхід -> без рядків, зайві пробіли стискаються');
+    for (const lang of ['uk', 'en']) {
+      const short = SAFETY_TXT[lang].shortLine;
+      for (const w of [40, 60, 90, 120, 140, 200]) {
+        const lines = SF.wrapText(short, w);
+        ok(lines.every((l) => l.length > 0 && l.length <= w) && lines.join(' ') === short, `wrapText(${lang}, ${w}): кожен рядок ≤ ${w}, склеєні рядки дорівнюють тексту без втрат`, JSON.stringify(lines.map((l) => l.length)));
+      }
+      const lines = SF.safetyShortLines(lang);
+      ok(SF.SAFETY_SVG_MAX_CHARS === 140 && lines.length === 2 && lines.every((l) => l.includes(' ') && l.length <= SF.SAFETY_SVG_MAX_CHARS), `safetyShortLines(${lang}): 2 вирівняні рядки без «сироти» з одного слова`, JSON.stringify(lines.map((l) => l.length)));
+    }
+  }
+
+  // (8) SVG-креслення: футер із коротким рядком мовою lang під штампом, viewBox розширено, без накладання.
+  {
+    const mk = (f) => { const c = normalizeConfig(clone(defaultConfig)); f(c); return designInternals(c); };
+    const cases = {
+      default: mk(() => {}),
+      tiny: mk((c) => { Object.assign(c.dimensions, { widthCm: 30, depthCm: 30, heightCm: 40, legHeightCm: 0 }); c.materials.steelThicknessMm = 3; }),
+      rear150: mk((c) => { c.chimney.outlet = 'rear'; c.chimney.connectorLengthCm = 150; }),
+      big: mk((c) => { Object.assign(c.dimensions, { widthCm: 140, depthCm: 120, heightCm: 180, legHeightCm: 40 }); }),
+      ...Object.fromEntries(Object.keys(MODEL_PRESETS).map((n) => [n, designInternals(applyModelPreset(normalizeConfig(clone(defaultConfig)), n))])),
+    };
+    const unesc = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+    const lineCounts = { uk: new Set(), en: new Set() };
+    const bad = [];
+    for (const [name, cfg] of Object.entries(cases)) for (const lang of ['uk', 'en']) {
+      const svg = buildDrawingSVG(cfg, lang);
+      const foot = svg.match(/<g id="safety-footer">([\s\S]*?)<\/g>/);
+      if (!foot) { bad.push(`${name}/${lang}:no-footer`); continue; }
+      const texts = [...foot[1].matchAll(/<text x="(\d+)" y="([\d.]+)"[^>]*>([^<]*)<\/text>/g)];
+      const joined = texts.map((m) => unesc(m[3])).join(' ');
+      if (joined !== SAFETY_TXT[lang].shortLine) bad.push(`${name}/${lang}:text`);
+      if (/&(?!amp;|lt;|gt;)|[<>]/.test(texts.map((m) => m[3]).join(''))) bad.push(`${name}/${lang}:xml`);
+      lineCounts[lang].add(texts.length);
+      const [vw, vh] = svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/).slice(1).map(Number);
+      const sepY = +foot[1].match(/<line [^>]*y1="([\d.]+)"/)[1];
+      const lastY = Math.max(...texts.map((m) => +m[2]));
+      if (!(lastY + 4 < vh && vh - lastY < 30)) bad.push(`${name}/${lang}:viewBox(${vh} vs ${lastY})`);
+      // Усе поза футером - вище за його роздільник: лише тексти, лінії й прямокутники з явним y (фон без y не рахується).
+      const outside = svg.replace(/<g id="safety-footer">[\s\S]*?<\/g>/, '').replace(/<defs>[\s\S]*?<\/defs>/, '');
+      const ys = [...outside.matchAll(/<text [^>]*\by="(-?[\d.]+)"/g)].map((m) => +m[1])
+        .concat([...outside.matchAll(/<line [^>]*\by1="(-?[\d.]+)"[^>]*\by2="(-?[\d.]+)"/g)].flatMap((m) => [+m[1], +m[2]]))
+        .concat([...outside.matchAll(/<rect [^>]*\by="(-?[\d.]+)"[^>]*\bheight="([\d.]+)"/g)].map((m) => +m[1] + +m[2]));
+      if (!(ys.length > 50 && Math.max(...ys) + 5 <= sepY && sepY < Math.min(...texts.map((m) => +m[2])))) bad.push(`${name}/${lang}:overlap(${Math.max(...ys)} vs ${sepY})`);
+      // Ширина: запас навіть у широкому запасному шрифті (≈0.65 em на символ жирним 9.5 px) відносно найвужчого полотна.
+      if (!texts.every((m) => unesc(m[3]).length * 9.5 * 0.65 <= vw - 140)) bad.push(`${name}/${lang}:width`);
+      if (lang === 'en' && cyr.test(foot[1])) bad.push(`${name}/${lang}:cyrillic`);
+      if (!svg.startsWith('<svg') || !svg.trim().endsWith('</svg>') || (svg.match(/<g/g) || []).length !== (svg.match(/<\/g>/g) || []).length) bad.push(`${name}/${lang}:xml-balance`);
+    }
+    ok(bad.length === 0, `SVG: футер із коротким рядком безпеки (uk/en, дослівно після склеювання рядків), вміщується, під штампом, viewBox розширено - ${Object.keys(cases).length} конфігів x 2 мови`, JSON.stringify(bad.slice(0, 5)));
+    ok(lineCounts.uk.size === 1 && lineCounts.en.size === 1, 'SVG: число рядків футера не залежить від конфігу (полотно росте лише від самого креслення)', JSON.stringify([...lineCounts.uk, ...lineCounts.en]));
+    ok(buildDrawingSVG(cases.default).includes('<g id="safety-footer">') && String(buildDrawingSVG(cases.default)).includes('Розрахунок — спрощена модель'), 'SVG: мова за замовчуванням - українська');
+    // Футер: короткий рядок із нормальним екрануванням, навіть якщо в тексті з'явиться & або <: перевірка на заміненому тексті.
+    ok(/safetyShortLines\(lang\)/.test(readRoot('js/bom.js')) && /\$\{esc\(ln\)\}/.test(readRoot('js/bom.js')), 'bom.js: рядки футера SVG беруться з safetyShortLines(lang) і екрануються esc()');
+  }
+
+  // (9) DXF: лише ASCII, коментар групи 999 на початку, TEXT на шарі NOTE поза деталями, структура валідна.
+  {
+    const mk = (f) => { const c = normalizeConfig(clone(defaultConfig)); f(c); return designInternals(c); };
+    const cases = {
+      default: mk(() => {}),
+      tiny: mk((c) => { Object.assign(c.dimensions, { widthCm: 30, depthCm: 30, heightCm: 40, legHeightCm: 0 }); c.materials.steelThicknessMm = 3; }),
+      rear150: mk((c) => { c.chimney.outlet = 'rear'; c.chimney.connectorLengthCm = 150; }),
+      big: mk((c) => { Object.assign(c.dimensions, { widthCm: 140, depthCm: 120, heightCm: 180, legHeightCm: 40 }); }),
+      ...Object.fromEntries(Object.keys(MODEL_PRESETS).map((n) => [n, designInternals(applyModelPreset(normalizeConfig(clone(defaultConfig)), n))])),
+    };
+    const parse = (dxf) => {
+      const lines = dxf.split('\n');
+      const pairs = [];
+      for (let i = 0; i + 1 < lines.length; i += 2) pairs.push([lines[i], lines[i + 1]]);
+      const ents = []; let cur = null; let inEnt = false;
+      for (const [c, v] of pairs) {
+        if (c === '2' && v === 'ENTITIES') { inEnt = true; continue; }
+        if (!inEnt) continue;
+        if (c === '0') { cur = (v === 'LINE' || v === 'TEXT') ? { type: v } : null; if (cur) ents.push(cur); continue; }
+        if (cur) cur[c] = v;
+      }
+      return { lines, pairs, ents };
+    };
+    const bad = [];
+    for (const [name, cfg] of Object.entries(cases)) {
+      const dxf = buildDXF(cfg, 'uk');
+      const { lines, pairs, ents } = parse(dxf);
+      if (dxf !== buildDXF(cfg, 'en')) bad.push(`${name}:uk!=en`);
+      if (/[^\x20-\x7E\n]/.test(dxf)) bad.push(`${name}:non-ascii`);
+      if (lines.length % 2 !== 0 || !pairs.every(([c]) => /^\d+$/.test(c))) bad.push(`${name}:pairs`);
+      const head = pairs.slice(0, 3).map((p) => p.join('='));
+      if (head.join('|') !== `999=${APPROVED_DXF_NOTE}|0=SECTION|2=ENTITIES`) bad.push(`${name}:head(${head.join('|')})`);
+      if (pairs.filter(([c]) => c === '999').length !== 1) bad.push(`${name}:comments`);
+      const tail = pairs.slice(-2).map((p) => p.join('='));
+      if (tail.join('|') !== '0=ENDSEC|0=EOF' || !dxf.endsWith('EOF')) bad.push(`${name}:tail`);
+      const note = ents.filter((e) => e.type === 'TEXT' && e['8'] === 'NOTE');
+      const marks = ents.filter((e) => e.type === 'TEXT' && e['8'] === 'MARK');
+      const cuts = ents.filter((e) => e.type === 'LINE');
+      if (note.length !== 1 || note[0]['1'] !== APPROVED_DXF_NOTE) bad.push(`${name}:note`);
+      if (!cuts.length || cuts.some((e) => e['8'] !== 'CUT') || cuts.length !== marks.length * 4) bad.push(`${name}:cut/mark(${cuts.length}/${marks.length})`);
+      // Мітка поза листом і поза контурами деталей: її верх нижче за найнижчу лінію різу (розкладка стартує з y = 20).
+      const minCutY = Math.min(...cuts.flatMap((e) => [+e['20'], +e['21']]));
+      if (note.length === 1 && !(+note[0]['20'] + +note[0]['40'] < minCutY && minCutY === 20)) bad.push(`${name}:note-position`);
+      // Розкладка не зсунулась: перша деталь у (20, 20), позначки йдуть по порядку #1..#n.
+      if (!(cuts[0]['10'] === '20.00' && cuts[0]['20'] === '20.00') || !marks.every((e, i) => /^\d+(\.\d+)?x\d+(\.\d+)? t\d+(\.\d+)? #(\d+)$/.test(e['1']) && +e['1'].match(/#(\d+)$/)[1] === i + 1)) bad.push(`${name}:layout`);
+      if (new Set(ents.map((e) => e['8'])).size !== 3) bad.push(`${name}:layers`);
+    }
+    ok(bad.length === 0, `DXF: лише ASCII, 999-коментар першим, TEXT на шарі NOTE поза деталями, парні рядки код/значення, EOF, uk = en, розкладка не зсунулась - ${Object.keys(cases).length} конфігів`, JSON.stringify(bad.slice(0, 5)));
+    ok(/^[\x20-\x7E]+$/.test(SF.safetyDxfNote()) && !/%/.test(SF.safetyDxfNote()) && SF.safetyDxfNote().length < 255, 'safetyDxfNote(): друковний ASCII без %, довжина в межах рядка DXF R12 (255)');
+    ok(SF.dxfAscii('A%%dб\nB\r\nC') === 'Ad B C' && SF.dxfAscii('Привіт') === '' && SF.dxfAscii('  x  ') === 'x', 'dxfAscii: кирилиця, переноси й % не потрапляють у значення DXF (інакше ламають пари код/значення)');
+  }
+
+  // (10) Чуже посилання: повідомлення лише при УСПІШНО відкритому конфігу з посилання; чиста логіка без DOM.
+  {
+    class MemStorage {
+      constructor(init = {}) { this.m = new Map(Object.entries(init)); }
+      getItem(k) { return this.m.has(k) ? this.m.get(k) : null; }
+      setItem(k, v) { this.m.set(k, String(v)); }
+      removeItem(k) { this.m.delete(k); }
+    }
+    const author = normalizeConfig(clone(defaultConfig)); author.dimensions.widthCm = 64;
+    const link = '#config=' + encodeConfig(author);
+    const saved = new MemStorage({ [STORAGE_KEY]: JSON.stringify(normalizeConfig(clone(defaultConfig))) });
+    const starts = {
+      normal: bootState({ hash: '', storage: new MemStorage() }),
+      normalSaved: bootState({ hash: '', storage: saved }),
+      noStorage: bootState({ hash: '', storage: null }),
+      unrelatedHash: bootState({ hash: '#section-2', storage: new MemStorage() }),
+      brokenLink: bootState({ hash: '#config=!!!not-base64!!!', storage: new MemStorage() }),
+      notStove: bootState({ hash: '#config=' + btoa('{"a":1}'), storage: new MemStorage() }),
+      hugeLink: bootState({ hash: '#config=' + 'A'.repeat(300000), storage: new MemStorage() }),
+    };
+    ok(Object.entries(starts).every(([, b]) => SF.sharedNotice(b, 'uk') === null && SF.sharedNotice(b, 'en') === null), 'звичайний старт, старт без сховища і зіпсоване/чуже-не-піч посилання НЕ дають повідомлення про чуже посилання', JSON.stringify(Object.keys(starts)));
+    const opened = bootState({ hash: link, storage: new MemStorage() });
+    const openedSaved = bootState({ hash: link, storage: new MemStorage({ [STORAGE_KEY]: JSON.stringify(normalizeConfig(clone(defaultConfig))) }) });
+    ok(opened.previous !== null && opened.config.dimensions.widthCm === 64, 'передумова: посилання відкрило піч (previous задано)');
+    for (const lang of ['uk', 'en']) for (const b of [opened, openedSaved]) {
+      const n = SF.sharedNotice(b, lang);
+      const d = SAFETY_TXT[lang];
+      ok(n && n.key === SF.SAFETY_SHARED_NOTICE_KEY && n.kind === 'warn' && n.text === `${d.shortLine} ${d.sharedExtra}` && n.text === SF.sharedNoticeText(lang) && n.text.includes(d.sharedExtra), `відкрите посилання (${lang}): повідомлення = короткий рядок + додаток чужого посилання`);
+    }
+    ok(SF.sharedNotice(null) === null && SF.sharedNotice(undefined) === null && SF.sharedNotice({}) === null && SF.sharedNotice({ previous: null }) === null, 'sharedNotice: без boot / без previous -> null');
+    ok(SF.sharedNotice(opened).text === SF.sharedNoticeText('uk') && SF.sharedNotice(opened, 'xx').text === SF.sharedNoticeText('uk'), 'sharedNotice: мова за замовчуванням і невідома -> українська');
+    ok(!opened.notices.includes(SF.SAFETY_SHARED_NOTICE_KEY) && opened.notices.length === 0, 'повідомлення про чуже посилання НЕ додається в bootState().notices (валідне посилання лишається без шуму)');
+    ok(SF.safetyNoticeText(SF.SAFETY_SHARED_NOTICE_KEY, 'en') === SF.sharedNoticeText('en') && SF.safetyNoticeText(SF.SAFETY_SHARED_NOTICE_KEY, 'uk') !== SF.safetyNoticeText(SF.SAFETY_SHARED_NOTICE_KEY, 'en') && SF.safetyNoticeText('bootCorrupt', 'uk') === null && SF.safetyNoticeText('shareOpened', 'en') === null, 'safetyNoticeText: текст за ключем безпеки (мовою отримувача), для решти ключів null (їх перекладає STR)');
+    ok(!Object.hasOwn(STR.uk, SF.SAFETY_SHARED_NOTICE_KEY) && !Object.hasOwn(STR.en, SF.SAFETY_SHARED_NOTICE_KEY), 'складений текст не дублюється в STR: ключа safetyShared у словниках немає');
+  }
+
+  // (11) Проводка: index.html, app.js, bom.js, CSS - без жодного дубля тексту безпеки.
+  {
+    const htmlSrc = readRoot('index.html').replace(/\r\n/g, '\n'), appSrc = readRoot('js/app.js'), bomSrc = readRoot('js/bom.js'), cssSrc = readRoot('css/styles.css');
+    // index.html: рядок завжди видимий під KPI (не в згортуваному блоці й без тексту), блок - згорнутий за замовчуванням.
+    const iPhys = htmlSrc.indexOf('id="physics"'), iKpi = htmlSrc.indexOf('<div class="kpi">');
+    const iShort = htmlSrc.indexOf('id="safetyShort"'), iDisc = htmlSrc.indexOf('data-i18n="transitionDisclaimer"');
+    ok(iPhys > 0 && iKpi > iPhys && iShort > iKpi && iShort < iDisc && /<\/div>\n    <div class="safety-short" id="safetyShort" role="note"><\/div>\n    <div class="hint disclaimer"/.test(htmlSrc) && !/<details/.test(htmlSrc.slice(iPhys, iShort)), 'index.html: короткий рядок стоїть одразу під блоком KPI, не всередині згортуваного елемента і без вшитого тексту');
+    ok(/<details id="safetyBlock"><summary data-i18n="secSafety">Монтаж і безпека<\/summary><div class="body" id="safetyFull"><\/div><\/details>/.test(htmlSrc) && !/<details id="safetyBlock"[^>]*\bopen\b/.test(htmlSrc) && htmlSrc.indexOf('id="safetyBlock"') > htmlSrc.indexOf('data-i18n="secPhys"') && htmlSrc.indexOf('id="safetyBlock"') < htmlSrc.indexOf('data-i18n="secValidation"'), 'index.html: блок «Монтаж і безпека» - details/summary, за замовчуванням згорнутий, одразу після блоку фізики');
+    // app.js: рендер при старті й при зміні мови (applyI18n першим кроком), друк, повідомлення.
+    ok(/function renderSafety\(\) \{[\s\S]*?safetyShortLine\(lang\)[\s\S]*?setHtml\(full, safetyHtml\(lang\)\)[\s\S]*?\}/.test(appSrc) && /function applyI18n\(\) \{[\s\S]{0,400}?safe\(renderSafety, 'safety'\);[\s\S]{0,200}?querySelectorAll\('\[data-i18n\]'\)/.test(appSrc) && /\.textContent = safetyShortLine\(lang\)/.test(appSrc), 'app.js: renderSafety (текст короткого рядка - textContent, блок - setHtml) викликається з applyI18n першим кроком, тож мова перемикає обидва');
+    ok(/\$\{new Date\(\)\.toLocaleString\(\)\}<\/p>\$\{safetyShortPrintHtml\(lang\)\}\$\{img\}\$\{printVerdictBlock\(\)\}<table>/.test(appSrc) && /<\/p>\$\{safetyPrintHtml\(lang\)\}\$\{printJs\}<\/body>/.test(appSrc) && /\.safety-print li\{[^}]*break-inside:avoid/.test(appSrc), 'app.js: друк - короткий рядок угорі звіту (під датою, перед знімком і показниками), повна інструкція окремою сторінкою перед скриптом друку');
+    ok(/const noticeText = \(key\) => safetyNoticeText\(key, lang\) \?\? t\(key\);/.test(appSrc) && /text\.textContent = noticeText\(key\)/.test(appSrc) && /querySelector\('span'\)\.textContent = noticeText\(el\.dataset\.notice\)/.test(appSrc) && /kind === 'warn' \? ' warn'/.test(appSrc), 'app.js: тексти повідомлень (і переклад на льоту) беруть safetyNoticeText, є вигляд warn');
+    ok(/const n = sharedNotice\(boot, lang\); if \(n\) showNotice\(n\.key, n\.kind\);/.test(appSrc) && appSrc.indexOf('sharedNotice(boot, lang)') > appSrc.indexOf('for (const key of boot.notices)'), 'app.js: застереження про чуже посилання показується після завантаження конфігу з посилання (sharedNotice із boot)');
+    ok(/safetyShortLines\(lang\)/.test(bomSrc) && /safetyDxfNote\(\)/.test(bomSrc) && /'8', layer/.test(bomSrc) && /\['999', note,/.test(bomSrc), 'bom.js: SVG бере короткий рядок, DXF - нотатку з js/safety.js (999-коментар і шар NOTE)');
+    ok(/\.safety-short\{/.test(cssSrc) && /#safetyFull\{[^}]*overflow-wrap:anywhere/.test(cssSrc) && /#notices \.notice\.warn\{/.test(cssSrc) && /#notices \.notice\{max-height:40vh;overflow-y:auto\}/.test(cssSrc), 'CSS: стилі короткого рядка, блоку, попереджувального повідомлення й обмеження висоти (телефон)');
+    // Єдине джерело: жоден фрагмент тексту безпеки (≥ 40 символів) не повторений поза i18n.js - у js, HTML, CSS і документах.
+    const scanned = [...readdirSync(new URL('js/', root)).filter((f) => f.endsWith('.js') && f !== 'i18n.js').map((f) => `js/${f}`), 'index.html', 'css/styles.css', 'README.md', 'REPORT.md', 'AGENTS.md'];
+    const frags = ['uk', 'en'].flatMap((l) => textsOf(SAFETY_TXT[l]).filter((s) => s.length >= 40).map((s) => s.slice(0, 40))).concat([APPROVED_DXF_NOTE.slice(0, 30)]);
+    const dup = [];
+    for (const f of scanned) { const src = readRoot(f); for (const fr of frags) if (src.includes(fr)) dup.push(`${f}: ${fr}`); }
+    ok(frags.length >= 20 && dup.length === 0, 'текст безпеки (uk, en, нотатка DXF) живе лише в js/i18n.js: ні в інших js, ні в index.html, CSS, README, REPORT, AGENTS немає його копій', JSON.stringify(dup.slice(0, 3)));
+    const safetySrc = readRoot('js/safety.js');
+    ok(!/\b(document|window|localStorage|navigator)\b/.test(safetySrc.replace(/\/\/.*$/gm, '')) && !/\braw\(/.test(safetySrc.replace(/\/\/.*$/gm, '')), 'js/safety.js: без DOM і без raw() (імпортується в node, розмітка лише через html``)');
+    // Рішення власника: CSV (BOM і журнал Test Burn) та JSON-експорт НЕ чіпати (ризик для Excel та імпорту). Фіксуємо це:
+    // у них немає тексту безпеки, а обробники експорту не звертаються до js/safety.js.
+    const cfgS = designInternals(normalizeConfig(clone(defaultConfig)));
+    const csvs = ['uk', 'en'].map((l) => bomToCsv(buildBOM(cfgS, null, l), l));
+    const sliceOf = (from, to) => { const a = appSrc.indexOf(from), b = appSrc.indexOf(to, a + 1); return a >= 0 && b > a ? appSrc.slice(a, b) : ''; };
+    const jsonHandler = sliceOf("getElementById('saveJson')", "getElementById('loadJson')"), logCsv = sliceOf('function exportTestLogCsv', 'function syncModelOptions'), bomCsv = sliceOf('function exportBomCsv', 'function exportDrawingSvg');
+    ok(csvs.every((c, i) => !c.includes(SAFETY_TXT[['uk', 'en'][i]].shortLine.slice(0, 40)) && !c.includes(SAFETY_TXT[['uk', 'en'][i]].sharedExtra.slice(0, 30))) && [jsonHandler, logCsv, bomCsv].every((s) => s.length > 100 && !/safety/i.test(s)), 'CSV (BOM, журнал) і JSON-експорт без тексту безпеки й без звернень до safety.js (рішення власника: не чіпати)');
+  }
+
+  // (12) Документи.
+  {
+    const readme = readRoot('README.md'), agents = readRoot('AGENTS.md'), report = readRoot('REPORT.md'), roadmap = readRoot('docs/ROADMAP.md');
+    ok(/safety\.js/.test(readme) && /safety\.js/.test(report) && !/застосунком поки НЕ охоплені/.test(readme) && /Загальн\p{L}* інструкці\p{L}* з безпеки/u.test(readme), 'README: дерево файлів із safety.js; застаріле «монтаж поки НЕ охоплено» замінено згадкою про інструкцію з безпеки');
+    ok(/нотатк\p{L}*[^\n]{0,80}безпеки[^\n]{0,120}js\/safety\.js/iu.test(agents) && /не дублю\p{L}*/iu.test(agents), 'AGENTS.md: правило «нові експорти документів містять нотатку безпеки з js/safety.js, текст не дублювати»');
+    const r10 = report.indexOf('## 10. ');
+    ok(r10 > 0 && /Фаза 3/.test(report.slice(r10, r10 + 120)) && /Монтаж і безпека/.test(report.slice(r10)) && /DXF/.test(report.slice(r10)) && /CSV/.test(report.slice(r10)), 'REPORT: розділ «Фаза 3» описує блок безпеки й де він показується (з тим, що не зроблено)');
+    ok(/\|\s*3\. Безпека монтажу й чесність моделі \(\*\*виконано[^)]*\)/.test(roadmap) && /Правдивість UI \(\*\*виконано/.test(roadmap), 'ROADMAP: статус фази 3 позначено за зразком фази 2 (рядки історичні, змінено лише позначку)');
+  }
+}
+
+// Фаза 3, кластер L «підписи температур і позначка "розрахункове значення"». Фізику не міняли: це підписи, тексти й реєстр
+// js/temperatures.js. Тест - специфікація: очікувані слова подано літералами, а не береться з реєстру чи словників (інакше він
+// нічого б не ловив). (1) реєстр повний і узгоджений з index.html, app.js і метриками моделі; (2) кожна температура має
+// підпис uk/en з роллю, місцем у тракті й позначкою джерела; (3) вимір Test Burn справді не входить у модель; (4) позначка
+// «розрахункове» є біля ККД, T виходу газів і в тексті CREOSOTE_RISK; (5) КОЖЕН текст зі «°C» несе позначку джерела; (6) 3D-зони
+// й документи. Годинника в перевірках немає.
+{
+  const root = new URL('../', import.meta.url);
+  const readRoot = (f) => readFileSync(new URL(f, root), 'utf8').replace(/\r\n/g, '\n');
+  const { TOUR: TOUR_L } = await import('../js/i18n.js');
+  const htmlL = readRoot('index.html'), appL = readRoot('js/app.js'), i18nCode = readRoot('js/i18n.js').replace(/^\s*\/\/.*$/gm, '');
+  const cyrL = /[А-Яа-яІіЇїЄєҐґʼ]/;
+  const LANGS = ['uk', 'en'];
+  // Опорна піч - default medium ПІСЛЯ підбору внутрішньої геометрії (WS-6 medium = default): саме її числа (867 / 557 / 318 / 184 °C) у REPORT §10.
+  const cfgL = uiCell('ws6', 'medium').cfg, mL = uiCell('ws6', 'medium').e.metrics;
+  const argObj = new Proxy({}, { get: () => 123457 });
+  const renderText = (v) => { if (typeof v !== 'function') return String(v); for (const a of [argObj, 123457]) { try { return String(v(a)); } catch { /* інший аргумент */ } } return ''; };
+
+  // ---- (1) Реєстр: повнота й узгодженість з моделлю, index.html та app.js ----
+  const registered = new Set(MODEL_TEMPS.map((r) => r.metric));
+  const metricTemps = Object.keys(mL).filter((k) => /C$/.test(k));
+  const unregistered = metricTemps.filter((k) => !registered.has(k) && !HIDDEN_TEMP_METRICS.includes(k));
+  ok(metricTemps.length >= 10 && unregistered.length === 0 && HIDDEN_TEMP_METRICS.every((k) => k in mL && !registered.has(k)) && [...registered].every((k) => Number.isFinite(mL[k])),
+    'реєстр температур повний: кожна метрика-температура моделі (…C) або в MODEL_TEMPS, або в списку «не показується»; нова непомічено не з\'явиться', JSON.stringify({ metricTemps, unregistered }));
+  ok(new Set(MODEL_TEMPS.map((r) => r.key)).size === MODEL_TEMPS.length && registered.size === MODEL_TEMPS.length && new Set(USER_TEMPS.map((r) => r.key)).size === USER_TEMPS.length
+    && MODEL_TEMPS.every((r) => ['gas', 'air', 'surface'].includes(r.role) && r.place), 'реєстр: ключі й метрики унікальні, у кожного ряду є роль і місце в тракті');
+  const warnTemps = Object.values(WARN_ARG).filter((f) => /C$/.test(f));
+  ok(warnTemps.length >= 4 && warnTemps.every((f) => registered.has(f)), 'температури з WARN_ARG (тексти попереджень: корпус, допалювання, вихід димоходу) усі є в реєстрі', JSON.stringify(warnTemps));
+  const directTemps = [...appL.matchAll(/metrics\.(\w*(?:TempC|PreheatC|GasC))\b/g)].map((m) => m[1]);
+  ok(directTemps.length === 0 && !/moisturePenaltyC|secondaryIgnitionC/.test(appL + htmlL), 'app.js не читає температурні метрики напряму (metrics.…TempC): лише через реєстр; «не показується» справді не показується', JSON.stringify(directTemps));
+  ok(/import \{ MODEL_TEMPS, USER_TEMPS \} from '\.\/temperatures\.js';/.test(appL) && /for \(const row of MODEL_TEMPS\) \{\s*const el = row\.cell \? document\.getElementById\(row\.cell\) : null;\s*if \(el\) el\.textContent = `\$\{r\.metrics\[row\.metric\]\} °C`;/.test(appL),
+    'renderPhysics ставить числа температур у блоці Expert з реєстру (комірка cell + метрика metric)');
+  // Модель: числа з ROADMAP (557 / 318 / 184 °C) і їхній зміст за кодом. Якщо фізика зсунеться, таблиця в REPORT §10 застаріє - тест нагадає.
+  ok(Math.abs(mL.modeledFlueTempC - 557) <= 2 && Math.abs(mL.stackGasC - 318) <= 2 && Math.abs(mL.exitFlueTempC - 184) <= 2 && Math.abs(mL.combustionTempC - 867) <= 3 && Math.abs(mL.bodyTempC - 262) <= 3, 'default medium: 867 / 557 / 318 / 184 °C (допалювання / за теплообмінником / вхід / вихід) і корпус 262 °C - як у таблиці REPORT §10', JSON.stringify([mL.combustionTempC, mL.modeledFlueTempC, mL.stackGasC, mL.exitFlueTempC, mL.bodyTempC]));
+  {
+    // Зміст за кодом: теплообмінні ходи міняють T за теплообмінником (і ККД), але НЕ T виходу; висота труби міняє T виходу, але не T за теплообмінником.
+    const hx = clone(cfgL); hx.thermal.heatExchangePasses = 3;
+    const tall = clone(cfgL); tall.chimney.totalHeightM = 8;
+    const a = PhysicsModel.evaluate(hx).metrics, b = PhysicsModel.evaluate(tall).metrics;
+    ok(a.modeledFlueTempC < mL.modeledFlueTempC - 50 && a.efficiencyPct > mL.efficiencyPct && a.exitFlueTempC === mL.exitFlueTempC && a.stackGasC === mL.stackGasC, 'T за теплообмінними ходами печі задає ККД і втрати з димом, але не T виходу й не T на вході в димохід (окремі формули)');
+    ok(b.exitFlueTempC < mL.exitFlueTempC - 30 && Math.abs(b.modeledFlueTempC - mL.modeledFlueTempC) <= 2 && b.stackGasC === mL.stackGasC && b.draftPa > mL.draftPa, 'висота димоходу міняє T виходу й тягу, але не T за теплообмінником і не T на вході в димохід');
+  }
+  // Шлях газу на стандартній серії: допалювання >= за бафлем >= за теплообмінником >= вхід у димохід >= вихід (порядок рядків у блоці).
+  {
+    const bad = [];
+    for (const n of names0()) for (const m of MODES_ALL) {
+      const t = uiCell(n, m).e.metrics;
+      if (!(t.combustionTempC >= t.baffleExitTempC && t.baffleExitTempC >= t.modeledFlueTempC && t.modeledFlueTempC >= t.stackGasC && t.stackGasC >= t.exitFlueTempC)) bad.push(`${n}/${m}`);
+    }
+    ok(bad.length === 0, 'T газу не суперечить сама собі: допалювання ≥ за бафлем ≥ за теплообмінником ≥ вхід у димохід ≥ вихід на всіх 50 клітинках серії (тож показ рядка «вхід у димохід» чесний)', JSON.stringify(bad.slice(0, 5)));
+  }
+
+  // ---- (2) Підписи: роль + місце в тракті + джерело, uk і en ----
+  const SRC = { model: { uk: /модельна оцінка/, en: /model estimate/ }, user: { uk: /ваш вимір, у модель не входить/, en: /your reading, not used by the model/ } };
+  const PLACE = {
+    secondaryChannel: { uk: [/^T повітря secondary/, /після підігріву/], en: [/^Secondary air temp\./, /after preheat/] },
+    airwashChannel: { uk: [/^T повітря air-wash/, /після підігріву/], en: [/^Air-wash air temp\./, /after preheat/] },
+    afterburnZone: { uk: [/^T газу/, /в зоні допалювання/], en: [/^Gas temp\./, /afterburn zone/] },
+    heatExchange: { uk: [/^T газу/, /за теплообмінними ходами печі/, /до патрубка/], en: [/^Gas temp\./, /stove heat-exchange passes/, /before the connector/] },
+    flueInlet: { uk: [/^T газу/, /на вході в димохід/], en: [/^Gas temp\./, /at the flue inlet/] },
+    flueOutlet: { uk: [/^T газу/, /на виході з димоходу/], en: [/^Gas temp\./, /at the flue outlet/] },
+    flue: { uk: [/^T димоходу/], en: [/^Flue temp\./] },
+    stoveTop: { uk: [/^T верху печі/], en: [/^Stove-top temp\./] },
+    glass: { uk: [/^T скла/], en: [/^Glass temp\./] },
+  };
+  const numeric = MODEL_TEMPS.filter((r) => r.cell);
+  const labelled = [...numeric.map((r) => ({ ...r, src: 'model' })), ...USER_TEMPS.map((r) => ({ ...r, src: 'user' }))];
+  const labelBad = [];
+  for (const r of labelled) for (const l of LANGS) {
+    const txt = STR[l][r.label] || '';
+    if (!PLACE[r.place] || !PLACE[r.place][l].every((re) => re.test(txt))) labelBad.push(`${r.key}.${l}:роль/місце`);
+    if (!SRC[r.src][l].test(txt)) labelBad.push(`${r.key}.${l}:джерело`);
+    if (l === 'en' && cyrL.test(txt)) labelBad.push(`${r.key}.en:кирилиця`);
+  }
+  ok(labelled.length === 9 && labelBad.length === 0, 'кожна температура, що показується числом (6 модельних у Expert + 3 виміри Test Burn), має підпис uk/en з роллю, місцем у тракті й позначкою джерела («модельна оцінка» / «ваш вимір, у модель не входить»)', JSON.stringify(labelBad));
+  ok(LANGS.every((l) => new Set(labelled.map((r) => STR[l][r.label])).size === labelled.length), 'підписи температур попарно різні (раніше «димохід» у двох підписах означав різні місця)');
+  ok(!/Розрахункова температура димоходу|T димових газів \(вихід\)|Температура допалювання|Підігрів secondary|Підігрів air-wash|Температура димоходу|Температура верху|Температура скла|Фізика v\d/.test(JSON.stringify(STR.uk) + JSON.stringify(TOUR_L.uk) + htmlL)
+    && !/Modeled flue temperature|Flue gas T \(exit\)|Afterburn temperature|Secondary preheat|Air-wash preheat|Flue temperature|Stove top temperature|Glass temperature|Physics v\d/.test(JSON.stringify(STR.en) + JSON.stringify(TOUR_L.en)), 'застарілі двозначні підписи (uk, en, index.html) прибрано');
+  // Температури без власного підпису-значення: колір 3D-зони над бафлем (легенда) і корпус (текст STEEL_OVERHEAT).
+  {
+    const legend = { uk: STR.uk.thermalZonesHint, en: STR.en.thermalZonesHint };
+    ok(/модельна оцінка/.test(legend.uk) && /шкала в кожної зони своя/.test(legend.uk) && /Топка — T газу в зоні допалювання/.test(legend.uk) && /над бафлем — T газу на виході бафля \(проміжна оцінка\)/.test(legend.uk) && /димохід — T газу за теплообмінними ходами печі, а не в самій трубі/.test(legend.uk)
+      && /model estimate/.test(legend.en) && /its own scale/.test(legend.en) && /Firebox: gas temp\. in the afterburn zone/.test(legend.en) && /above the baffle: gas temp\. at the baffle exit \(an intermediate estimate\)/.test(legend.en) && /chimney: gas temp\. after the stove heat-exchange passes, not in the pipe itself/.test(legend.en) && !cyrL.test(legend.en),
+      'легенда 3D-зон (uk, en): кольори — модельна оцінка, шкала в кожної зони своя; топка = T допалювання, над бафлем = T на виході бафля, димохід = T за теплообмінними ходами (не в трубі)');
+    ok(/модельна оцінка/.test(STR.uk.thermalZones) && /model estimate/.test(STR.en.thermalZones), 'чекбокс «Температурні зони» каже, що кольори — модельна оцінка (uk, en)');
+    ok(/^Корпус ~/.test(WARN_TXT.uk.STEEL_OVERHEAT(300)) && /модельна оцінка/.test(WARN_TXT.uk.STEEL_OVERHEAT(300)) && /^Body ~/.test(WARN_TXT.en.STEEL_OVERHEAT(300)) && /model estimate/.test(WARN_TXT.en.STEEL_OVERHEAT(300)), 'корпус (bodyTempC) показується лише в тексті STEEL_OVERHEAT і названий там моделлю: «Корпус ~…°C (модельна оцінка)»');
+  }
+  // Розмітка index.html: значення стоїть поруч із підписом з реєстру, усі температури блоку - в одній сітці.
+  {
+    const grid = (htmlL.match(/<div class="flow-grid temps">([\s\S]*?)\n    <\/div>/) || [])[1] || '';
+    const keyOf = (id) => (htmlL.match(new RegExp(`<div><span data-i18n="(\\w+)">[^<]*</span><b id="${id}">`)) || [])[1];
+    ok(numeric.length === 6 && numeric.every((r) => keyOf(r.cell) === r.label && grid.includes(`id="${r.cell}"`)), 'index.html: кожне значення модельної температури стоїть у сітці температур разом із підписом, вказаним у реєстрі', JSON.stringify(numeric.map((r) => [r.cell, keyOf(r.cell)])));
+    const sliderOk = (r) => new RegExp(`<label><span data-i18n="${r.label}">[^<]*</span> <output id="${r.input}-v"></output></label><input type="range" id="${r.input}"`).test(htmlL) && new RegExp(`${r.input}: 'testBurn\\.${r.field}'`).test(appL);
+    ok(USER_TEMPS.length === 3 && USER_TEMPS.every((r) => sliderOk(r) && /TempC$/.test(r.field) && typeof base.testBurn[r.field] === 'number' && STR.uk[r.short] && STR.en[r.short] && !cyrL.test(STR.en[r.short])), 'виміри Test Burn: слайдер, підпис і поле testBurn.* з реєстру збігаються з index.html та controlMap (uk, en)');
+    ok(/const readings = USER_TEMPS\.map\(\(row\) => `\$\{t\(row\.short\)\} \$\{test\[row\.field\]\}°C`\)\.join\(' · '\);/.test(appL) && /: 'tbYourReadings'\)/.test(appL) && !/\$\{test\.flueTempC\}°C \//.test(appL)
+      && /Ваші виміри \(не в моделі\)/.test(STR.uk.tbYourReadings) && /Your readings \(not in the model\)/.test(STR.en.tbYourReadings), 'підсумок Test Burn називає кожну температуру («Ваші виміри (не в моделі): димохід … · верх … · скло …») замість голих чисел');
+  }
+
+  // ---- (3) Виміри Test Burn НЕ входять у модель ----
+  {
+    const cells = [];
+    for (const n of ['ws1', 'ws6', 'ws10']) for (const m of MODES_ALL) cells.push(uiCell(n, m).cfg);
+    const fields = USER_TEMPS.map((r) => r.field);
+    // Значення лишаються в межах кожного слайдера (flue 20…800, top 20…1000, glass 20…600).
+    const variants = [...fields.flatMap((f) => [20, 333, 600].map((v) => ({ [f]: v }))), Object.fromEntries(fields.map((f) => [f, 20])), Object.fromEntries(fields.map((f) => [f, 600]))];
+    let diffs = 0, evals = 0, outletDiffs = 0;
+    for (const cfg of cells) {
+      const ref = JSON.stringify(PhysicsModel.evaluate(cfg));
+      for (const v of variants) { const c = clone(cfg); Object.assign(c.testBurn, v); evals++; if (JSON.stringify(PhysicsModel.evaluate(c)) !== ref) diffs++; }
+    }
+    ok(cells.length === 15 && evals === 15 * 11 && diffs === 0, `flueTempC / stoveTopTempC / glassTempC (кожне й усі разом) не змінюють PhysicsModel.evaluate: ${evals} перерахунків на 15 клітинках (3 моделі × 5 режимів) - результат ідентичний`, `diffs=${diffs}`);
+    for (const cfg of [cells[2], cells[7], cells[12]]) {
+      const refOut = JSON.stringify(compareOutlets(cfg));
+      for (const v of variants.slice(-2)) { const c = clone(cfg); Object.assign(c.testBurn, v); if (JSON.stringify(compareOutlets(c)) !== refOut) outletDiffs++; }
+    }
+    const hi = clone(base); Object.assign(hi.testBurn, { flueTempC: 20, stoveTopTempC: 20, glassTempC: 20 });
+    const lo = clone(base); Object.assign(lo.testBurn, { flueTempC: 600, stoveTopTempC: 600, glassTempC: 600 });
+    const dA = designInternals(hi), dB = designInternals(lo); delete dA.testBurn; delete dB.testBurn;
+    ok(outletDiffs === 0 && JSON.stringify(dA) === JSON.stringify(dB), 'compareOutlets і designInternals (підбір бафля, труби, отворів) теж не залежать від вимірів Test Burn');
+    // Контроль: тест чутливий - параметр, що Є в моделі (вологість), результат міняє.
+    const wet = clone(cells[7]); wet.testBurn.woodMoisturePct = 35;
+    ok(JSON.stringify(PhysicsModel.evaluate(wet)) !== JSON.stringify(PhysicsModel.evaluate(cells[7])), 'контроль: вологість дров (є в моделі) результат змінює - тож перевірка вище не порожня');
+    // Єдине місце в логіці, що читає виміри, - TB_TEMP_ORDER («скло не гарячіше за верх»); flueTempC не читає ніхто.
+    const predL = PhysicsModel.evaluate(base);
+    const plaus = (o) => checkTestBurnPlausibility(computeTestBurnCore(predL, { ...base.testBurn, measuredUsefulHeatKwh: 10, ...o }));
+    const codesOf = (list) => JSON.stringify(list.map((i) => i.code));
+    const noOrder = (list) => JSON.stringify(list.filter((i) => i.code !== 'TB_TEMP_ORDER').map((i) => i.code));
+    ok([20, 400, 800].every((v) => codesOf(plaus({ flueTempC: v })) === codesOf(plaus({ flueTempC: 260 }))), 'flueTempC не читає навіть перевірка правдоподібності Test Burn');
+    ok(plaus({ glassTempC: 500, stoveTopTempC: 300 }).some((i) => i.code === 'TB_TEMP_ORDER') && !plaus({ glassTempC: 180, stoveTopTempC: 420 }).some((i) => i.code === 'TB_TEMP_ORDER')
+      && [[500, 300], [180, 420], [20, 20], [600, 1000]].every(([g, tp]) => noOrder(plaus({ glassTempC: g, stoveTopTempC: tp })) === noOrder(plaus({}))), 'T скла й верху читає лише TB_TEMP_ORDER (скло не гарячіше за верх); решту перевірок вони не зачіпають');
+    // Калібрування масштабує потужність (і час горіння), але ККД і температури лишаються чистою моделлю.
+    const calCfg = clone(cells[7]); calCfg.calibration = { ...calCfg.calibration, enabled: true, globalScale: 1.2, modeScale: { medium: 1.1 } };
+    const c0 = PhysicsModel.evaluate(cells[7]).metrics, c1 = PhysicsModel.evaluate(calCfg).metrics;
+    ok(c1.heatOutputKw !== c0.heatOutputKw && c1.calibrationFactor !== 1 && [...registered, ...HIDDEN_TEMP_METRICS, 'efficiencyPct', 'combustionEfficiencyPct', 'flueLossPct'].every((k) => c1[k] === c0[k]), 'калібрування міняє потужність, а ККД і всі температури лишаються чистою моделлю (про це сказано в REPORT §10)');
+  }
+
+  // ---- (4) Позначка «розрахункове значення, у реальності коливається (вологість дров, тяга, погода)» ----
+  const PHRASE = { uk: 'розрахункове значення, у реальності коливається (вологість дров, тяга, погода)', en: 'calculated value; in reality it fluctuates (wood moisture, draft, weather)' };
+  const sentence = (s) => `${s[0].toUpperCase()}${s.slice(1)}.`;
+  ok(LANGS.every((l) => STR[l].calcNote === sentence(PHRASE[l]) && !/\d/.test(STR[l].calcNote)) && !cyrL.test(STR.en.calcNote), 'calcNote (uk, en): фраза власника «розрахункове значення, у реальності коливається (вологість дров, тяга, погода)», без цифр');
+  // Біля ККД: підказка - у блоці KPI одразу після карток (ККД - перша), поза згортуваним елементом; у підписах ККД є «(розрахунок)».
+  {
+    const kpi = (htmlL.match(/<div class="kpi">([\s\S]*?)\n    <\/div>\n    <div class="safety-short"/) || [])[1] || '';
+    ok(kpi.indexOf('id="m-eff"') > 0 && (kpi.match(/class="card"/g) || []).length === 4 && kpi.indexOf('class="card"') < kpi.indexOf('id="m-eff"') && kpi.lastIndexOf('class="card"') < kpi.indexOf('data-i18n="calcNote"') && !/<details/.test(kpi),
+      'біля ККД: підказка calcNote стоїть у блоці KPI одразу після карток (ККД - перша картка), не всередині згортуваного елемента');
+    ok(['kEff', 'metricEfficiency', 'thermalEff'].every((k) => /\(розрахунок\)/.test(STR.uk[k]) && /\(calculated\)/.test(STR.en[k])) && /ККД/.test(STR.uk.kEff) && /efficiency/i.test(STR.en.kEff), 'підписи ККД (KPI і «Габарити», порівняння й друк, рядок «допалювання → корисний»): «(розрахунок)» / «(calculated)»');
+    // Порівняння й друк: ККД-рядок несе мітку з metricEfficiency, а під таблицею - та сама підказка.
+    ok(/\[t\('metricEfficiency'\)\]: `\$\{physics\.efficiencyPct\}%`/.test(appL) && /<\/table><p class="calc-note">\$\{t\('calcNote'\)\}<\/p>/.test(appL) && /<table>\$\{rows\}<\/table><p style="[^"]*">\$\{t\('calcNote'\)\}<\/p>/.test(appL)
+      && /\$\{img\}\$\{printVerdictBlock\(\)\}<table>/.test(appL), 'порівняння й друк: під таблицею з ККД стоїть calcNote (порядок знімок → вердикт → таблиця не змінено)');
+  }
+  // Біля T виходу газів: підказка одразу під сіткою температур, останньою в сітці є T виходу.
+  ok(/id="m-exit-flue">—<\/b><\/div>\n    <\/div>\n    <div class="calc-note" data-i18n="calcNote">/.test(htmlL) && /<div class="calc-note" data-i18n="calcNote">[^<]*<\/div>\n    <div class="hint" data-i18n="tempChainHint">/.test(htmlL),
+    'біля T виходу газів: підказка calcNote стоїть одразу під сіткою температур (T виходу - остання в ній), пояснення «трьох температур» - після неї');
+  // Текст CREOSOTE_RISK (екран і друк беруть його з WARN_TXT): та сама фраза, поріг із константи, у uk і en.
+  for (const l of LANGS) {
+    const txt = WARN_TXT[l].CREOSOTE_RISK(120);
+    ok(txt.toLowerCase().includes(PHRASE[l]) && txt.includes(`< ${TH.CREOSOTE_WARN_C}°C`) && txt.includes('120°C') && (l === 'uk' ? /димоходу/.test(txt) : (/flue outlet/.test(txt) && !cyrL.test(txt))), `CREOSOTE_RISK (${l}): містить «${PHRASE[l]}» і поріг ${TH.CREOSOTE_WARN_C} °C із константи`, txt);
+  }
+  ok(!/\d/.test([STR.uk.tempChainHint, STR.en.tempChainHint, STR.uk.thermalZonesHint, STR.en.thermalZonesHint, STR.uk.tbRefTempsHint, STR.en.tbRefTempsHint, STR.uk.tbYourReadings, STR.en.tbYourReadings, ...labelled.flatMap((r) => [STR.uk[r.label], STR.en[r.label]])].join(' ')), 'нові тексти про температури без цифр (числа порогів - лише з thresholds.js)');
+  ok(/const CALC_PHRASE = \{/.test(i18nCode) && (i18nCode.match(/розрахункове значення, у реальності коливається/g) || []).length === 1 && (i18nCode.match(/calculated value; in reality it fluctuates/g) || []).length === 1
+    && /calcNote: calcSentence\('uk'\)/.test(i18nCode) && /calcNote: calcSentence\('en'\)/.test(i18nCode) && /креозот\. \$\{calcSentence\('uk'\)\}/.test(i18nCode) && /creosote\. \$\{calcSentence\('en'\)\}/.test(i18nCode),
+    'фраза «розрахункове значення, у реальності коливається (…)» живе в i18n.js в ОДНОМУ місці (CALC_PHRASE): calcNote і CREOSOTE_RISK беруть її звідти, копій немає');
+  ok(!readRoot('js/app.js').includes('у реальності коливається') && !readRoot('css/styles.css').includes('у реальності коливається') && (htmlL.match(/розрахункове значення, у реальності коливається/gi) || []).length === 2, 'у index.html фраза лише у двох fallback-елементах calcNote (KPI й Expert; їх звіряє тест fallback = словник uk), в app.js і CSS її немає');
+
+  // ---- (5) КОЖЕН текст зі «°C» у словниках несе позначку джерела ----
+  {
+    const MARK = { model: { uk: /модельн\p{L}* оцінк|розрахунков\p{L}* значення/iu, en: /model estimate|calculated value/i }, user: { uk: /вимір/i, en: /reading/i } };
+    const hasMark = (l, s) => MARK.model[l].test(s) || MARK.user[l].test(s);
+    const degTexts = [];
+    const collect = (p, v) => {
+      if (typeof v === 'string' || typeof v === 'function') { const s = renderText(v); if (/°\s?C/.test(s)) degTexts.push([p, p.split('.')[1], s]); }
+      else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) collect(`${p}.${k}`, x);
+    };
+    for (const [n, d] of [['STR', STR], ['WARN_TXT', WARN_TXT], ['VALIDATION_TXT', VALIDATION_TXT], ['OUTLET_TXT', OUTLET_TXT], ['TB_TXT', TB_TXT]]) collect(n, d);
+    const unmarked = degTexts.filter(([, l, s]) => !hasMark(l, s)).map(([p]) => p);
+    ok(degTexts.length >= 10 && unmarked.length === 0, `кожен текст зі «°C» (попередження, вердикт виходу труби, перевірка Test Burn: ${degTexts.length} текстів) несе позначку джерела - «модельна оцінка» / «розрахункове значення» або «ваш вимір»`, JSON.stringify(unmarked));
+    ok(hasMark('uk', 'Корпус ~300°C (модельна оцінка) при сталі') && !hasMark('uk', 'Корпус ~300°C при сталі ≤4 мм') && hasMark('uk', 'Ваш вимір T скла (300°C)') && hasMark('uk', 'Димові гази 120°C. Розрахункове значення, у реальності коливається') && hasMark('en', 'Body ~300°C (model estimate) with') && !hasMark('en', 'Body ~300°C with ≤4 mm steel') && hasMark('en', 'Your glass temp. reading (300°C)') && hasMark('en', 'Calculated value; in reality'),
+      'самоперевірка детектора позначок: ловить текст зі «°C» без джерела, пропускає з позначкою (uk, en)');
+    const w = (l, c) => WARN_TXT[l][c](321);
+    ok(/T зони допалювання 321°C/.test(w('uk', 'SECONDARY_INACTIVE')) && /afterburn-zone temperature 321°C/.test(w('en', 'SECONDARY_INACTIVE')) && /T зони допалювання 321°C, модельна оцінка/.test(w('uk', 'CATALYST_COLD')) && /afterburn-zone temperature 321°C, model estimate/.test(w('en', 'CATALYST_COLD')),
+      'SECONDARY_INACTIVE і CATALYST_COLD: називають T зони допалювання (а не «каталізатора») і позначають її модельною оцінкою');
+    const outletValues = compareOutlets(designInternals(normalizeConfig(clone(defaultConfig)))).values;
+    ok(/модельна оцінка; менше креозоту/.test(OUTLET_TXT.uk.ROUTE_UP(outletValues)) && /model estimate; less creosote/.test(OUTLET_TXT.en.ROUTE_UP(outletValues)) && /\(модельна оцінка\)\. ККД печі той самий/.test(OUTLET_TXT.uk.ROUTE_WALL(outletValues)) && /\(model estimate\)\. Stove efficiency is unchanged/.test(OUTLET_TXT.en.ROUTE_WALL(outletValues)),
+      'вердикт виходу труби (ROUTE_UP, ROUTE_WALL): різниця T виходу газів і «менше креозоту» подані як модельна оцінка');
+    ok(/Ваш вимір T скла/.test(TB_TXT.uk.TB_TEMP_ORDER({ glass: 500, top: 300 })) && /Your glass temp\. reading/.test(TB_TXT.en.TB_TEMP_ORDER({ glass: 500, top: 300 })), 'TB_TEMP_ORDER називає обидві температури вимірами користувача (uk, en)');
+    // Підказка під слайдерами Test Burn: правдива (CSV не містить, знімок конфігу містить) і зберігає «не входять»/«not used».
+    const csvTb = readRoot('js/app.js').match(/function exportTestLogCsv[\s\S]*?\n\}/)?.[0] || '';
+    ok(!/TempC/.test(csvTb) && /configSnapshot/.test(appL) && !/'testBurn'/.test(readRoot('js/calibration.js').match(/const UI_ONLY_KEYS = \[[^\]]*\]/)?.[0] || ''), 'підказка Test Burn правдива: CSV журналу без температур, але знімок конфігу запису (configSnapshot) їх зберігає');
+    ok(/не входять/.test(STR.uk.tbRefTempsHint) && /у CSV журналу/.test(STR.uk.tbRefTempsHint) && /зберігаються разом із налаштуваннями печі/.test(STR.uk.tbRefTempsHint) && /«скло не гарячіше за верх»/.test(STR.uk.tbRefTempsHint) && /not used/.test(STR.en.tbRefTempsHint) && /log CSV/.test(STR.en.tbRefTempsHint) && /stored with the stove settings/.test(STR.en.tbRefTempsHint) && !cyrL.test(STR.en.tbRefTempsHint), 'tbRefTempsHint (uk, en): виміри не входять у розрахунок і CSV, зберігаються з налаштуваннями, читає їх лише перевірка «скло не гарячіше за верх»');
+  }
+
+  // ---- (6) 3D-зони: колір і шкали не змінено, легенда з'являється лише при увімкненому чекбоксі ----
+  {
+    const zones = MODEL_TEMPS.filter((r) => r.zone).map((r) => [r.zone.mesh, r.metric, r.zone.lo, r.zone.hi]);
+    ok(JSON.stringify(zones) === JSON.stringify([['zoneFirebox', 'combustionTempC', 420, 1100], ['zoneAfterburn', 'baffleExitTempC', 160, 900], ['zoneChimney', 'modeledFlueTempC', 120, 650]]), 'кольори й шкали 3D-зон не змінено (топка: T допалювання 420–1100; над бафлем: 160–900; димохід: T за теплообмінником 120–650)', JSON.stringify(zones));
+    const sb = readRoot('js/stove-builder.js');
+    ok(zones.every(([mesh]) => sb.includes(`name = '${mesh}'`)) && /for \(const row of MODEL_TEMPS\) \{\s*const mesh = row\.zone && refs\[row\.zone\.mesh\];\s*if \(mesh\) mesh\.material\.color\.copy\(heatColor\(metrics\[row\.metric\], row\.zone\.lo, row\.zone\.hi\)\);/.test(appL) && !/heatColor\(metrics\.\w+/.test(appL),
+      'applyThermalZones фарбує меші зон за реєстром (метрика й шкала), меші з реєстру існують у stove-builder.js');
+    ok(/<div class="hint" id="thermalZonesHint" data-i18n="thermalZonesHint" hidden>/.test(htmlL) && /const legend = document\.getElementById\('thermalZonesHint'\);\s*if \(legend\) legend\.hidden = !on;/.test(appL) && htmlL.indexOf('id="thermalZonesHint"') > htmlL.indexOf('id="showThermal"') && htmlL.indexOf('id="thermalZonesHint"') < htmlL.indexOf('id="showShields"'),
+      'легенда 3D-зон стоїть під чекбоксом «Температурні зони», прихована за замовчуванням і показується лише при його увімкненні (applyThermalZones)');
+    ok(/#physics \.kpi \.calc-note\{grid-column:1 \/ -1\}/.test(readRoot('css/styles.css')) && /\.calc-note\{[^}]*font-style:italic/.test(readRoot('css/styles.css')), 'CSS: підказка calcNote тиха (дрібний курсив) і займає всю ширину сітки KPI');
+  }
+
+  // ---- (7) Документи ----
+  {
+    const report = readRoot('REPORT.md'), readme = readRoot('README.md'), agents = readRoot('AGENTS.md'), roadmap = readRoot('docs/ROADMAP.md');
+    const iL = report.indexOf('### Кластер L');
+    const secL = iL > 0 ? report.slice(iL) : '';
+    ok(iL > report.indexOf('## 10. ') && report.indexOf('## 10. ') > 0 && /temperatures\.js/.test(secL) && /\| Температура \(default medium, труба 5 м\) \|/.test(secL) && /модельна оцінка/.test(secL) && /ваш вимір, у модель не входить/.test(secL)
+      && ['867', '727', '557', '318', '184', '262', '189 / 137', '260 / 420 / 180'].every((n) => secL.includes(n)) && /181 → 192/.test(secL) && /AMBIENT_C = 20/.test(secL) && /calcNote/.test(secL) && /CALC_PHRASE/.test(secL),
+      'REPORT §10: кластер L - таблиця температур (джерело, що це за кодом, де в UI, підпис), позначка «розрахункове», межі чесного формулювання (вологість → T виходу росте, погода не моделюється)');
+    ok(!/рядок UI «Розрахункова температура\s+димоходу»/.test(report) && /температури димоходу\/верху\/скла — ваші виміри, у модель не входять/.test(report) && /temperatures\.js\s+# реєстр температур UI/.test(report), 'REPORT: застарілі назви замінено (§4, §9), у дереві файлів є temperatures.js');
+    ok(/temperatures\.js/.test(readme) && /модельна оцінка/.test(readme) && /ваш вимір/.test(readme) && /вологість дров, тяга, погода/.test(readme) && /не відтворює\s+вплив вологості на креозот/.test(readme), 'README: дерево файлів із temperatures.js; «Чесні обмеження» кажуть про два роди температур і коливання значень');
+    ok(/js\/temperatures\.js/.test(agents) && /CALC_PHRASE/.test(agents) && /USER_TEMPS/.test(agents), 'AGENTS.md: правило про реєстр температур і єдину фразу «розрахункове значення»');
+    ok(/\|\s*3\. Безпека монтажу й чесність моделі \(\*\*виконано\*\*, див\. REPORT §10\)/.test(roadmap) && /вплив вологості на ККД і креозот; пояснити три температури \(557 \/ 318 \/ 184 °C\)/.test(roadmap), 'ROADMAP: змінено лише позначку статусу фази 3 («виконано»), текст рядка історичний');
+  }
+  // ---- Правки за рецензіями фази 3 ----
+  {
+    const root = new URL('../', import.meta.url);
+    const rd = (f) => readFileSync(new URL(f, root), 'utf8').replace(/\r\n/g, '\n');
+    const { SAFETY_TXT: ST, TOUR: TR, STR: S2, PROD_TXT: PT } = await import('../js/i18n.js');
+    const app = rd('js/app.js');
+    // EN-текст безпеки: заперечення не губляться (інверсія застереження «do not pour water» тощо не проходить непоміченою).
+    const NEG = /\b(?:do not|does not|not|never)\b/gi;
+    ok(JSON.stringify(ST.en.sections.map((s) => (s.body.match(NEG) || []).length)) === '[0,1,0,3,2,1,2,0,0,1,0]', 'EN: у кожному розділі збережено заперечення (інверсія застереження не проходить непоміченою)');
+    // CSS не ховає рядок безпеки, calcNote і блок інструкції.
+    const css = rd('css/styles.css').replace(/\/\*[\s\S]*?\*\//g, '');
+    const hiding = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, sel, body]) => /safety-short|safetyShort|safetyFull|safety-print|calc-note|thermalZonesHint/.test(sel) && /display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?![.\d])|font-size\s*:\s*0(?![.\d])|(?:max-)?height\s*:\s*0(?![.\d])|clip(?:-path)?\s*:|text-indent\s*:\s*-/i.test(body)).map((m) => m[1].trim());
+    ok(hiding.length === 0, 'CSS не ховає рядок безпеки, calcNote і блок інструкції', JSON.stringify(hiding));
+    // CSV журналу і JSON-експорт не змінені (рішення власника: нотатки лише в друку, SVG, DXF).
+    ok(/const header = 'date,mode,species,moisturePct,loadKg,burnHours,usefulHeatKwh,predictedKw,predictedEffPct,measuredKw,measuredEffPct,deviationPct';/.test(app) && /JSON\.stringify\(exportable, null, 2\)/.test(app), 'журнал CSV і JSON-експорт: заголовок і серіалізація незмінні (рішення власника)');
+    // REPORT чесно описує вологість і креозот.
+    const rep10 = rd('REPORT.md');
+    ok(!/практично не\s+залежить/.test(rep10) && /ws10\/low, ws3\/low, ws4\/low/.test(rep10) && /артефакт моделі/.test(rep10), 'REPORT §10: вологість і креозот описані чесно (у моделі вологіші дрова креозот не додають, а в 3 клітинках гасять - артефакт)');
+    // Test Burn: початкові значення не називаються «вашими вимірами».
+    ok(S2.uk.tbExampleReadings && S2.en.tbExampleReadings && !/\d/.test(S2.uk.tbExampleReadings + S2.en.tbExampleReadings) && /defaultConfig\.testBurn\[row\.field\]/.test(app) && /isExample \? 'tbExampleReadings' : 'tbYourReadings'/.test(app) && /приклад/.test(S2.uk.tbRefTempsHint) && /examples/.test(S2.en.tbRefTempsHint), 'Test Burn: поки слайдери мають початкові значення, підсумок називає їх прикладом, а не «вашими вимірами»; підказка це каже');
+    // Тур: GLTF/STL не «для виробництва».
+    ok(![...TR.uk, ...TR.en].some((s) => /для виробництва, JSON|for manufacturing/.test(s)) && /нотатки безпеки/.test(TR.uk[4]) && /no safety note/.test(TR.en[4]) && rd('index.html').includes(TR.uk[4]), 'тур не обіцяє придатність GLTF/STL до виробництва; index.html збігається з TOUR.uk');
+    // BOM: ухил - практична рекомендація, а не «≥2%».
+    ok(!/≥2%/.test(rd('js/bom.js')) && (rd('js/bom.js').match(/практична рекомендація/g) || []).length === 2, 'BOM: нотатки про ухил труби - практична рекомендація, без «≥2%»');
+    // Температури посадок креслення названо припущенням.
+    const fitS = { lengthMm: 1, tempC: 800, growthMm: 1, gapMm: 1, cutMm: 1, floatMm: 1, holeMm: 1 };
+    ok(['baffle', 'tube', 'brick'].every((k) => /припущення/.test(PT.uk.fit[k](fitS)) && /assum/.test(PT.en.fit[k](fitS))), 'PROD_TXT.fit (бафль, труба, шамот): температура підписана як припущення (uk, en)');
+    // Проводка app.js: друк, «Скасувати» чужого посилання, aria-label, перевірка після екранів.
+    ok(/img\{max-width:100%;max-height:340px/.test(app) && /snap\.dropNotice = 'safetyShared'/.test(app) && /snap\.dropNotice\) document\.querySelector/.test(app) && /setAttribute\('aria-label', t\('noticeClose'\)\);\n  \}\);/.test(app) && /k === 'shields'\) \{ rebuildStove\(\); safe\(renderPhysics/.test(app), 'app.js: друк обмежує знімок, «Скасувати» знімає застереження про чуже посилання, aria-label перекладається, екрани оновлюють перевірку');
+    ok(/#notices \.notice button\{position:sticky/.test(rd('css/styles.css')) && /#topbar button:first-child\{margin-left:auto\}/.test(rd('css/styles.css')), 'CSS: кнопка × у повідомленні лишається видимою при прокрутці; рядок кнопок верхньої панелі не обрізає мову');
+  }
 }
 
 console.log(fails === 0 ? '\nALL TESTS PASSED' : `\n${fails} TESTS FAILED`);process.exit(fails === 0 ? 0 : 1);

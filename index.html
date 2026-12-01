@@ -61,7 +61,8 @@
     <div class="row check"><input type="checkbox" id="showChimney" data-needs-3d><label for="showChimney" data-i18n="showChimney">Димохід</label></div>
     <div class="row check"><input type="checkbox" id="showFlow" data-needs-3d><label for="showFlow" data-i18n="flowVisible">Показувати потоки</label></div>
     <div class="row check"><input type="checkbox" id="showSection" data-needs-3d><label for="showSection" data-i18n="sectionView">Переріз (розріз)</label></div>
-    <div class="row check"><input type="checkbox" id="showThermal" data-needs-3d><label for="showThermal" data-i18n="thermalZones">Температурні зони</label></div>
+    <div class="row check"><input type="checkbox" id="showThermal" data-needs-3d><label for="showThermal" data-i18n="thermalZones">Температурні зони (кольори — модельна оцінка)</label></div>
+    <div class="hint" id="thermalZonesHint" data-i18n="thermalZonesHint" hidden>Колір зон — модельна оцінка, не вимір; шкала в кожної зони своя, тож однаковий колір не означає однакову температуру. Топка — T газу в зоні допалювання; над бафлем — T газу на виході бафля (проміжна оцінка); димохід — T газу за теплообмінними ходами печі, а не в самій трубі.</div>
     <div class="row check"><input type="checkbox" id="showShields" data-needs-3d><label for="showShields" data-i18n="showShields">Теплові екрани</label></div>
     <div class="row check"><input type="checkbox" id="showGrid" data-needs-3d checked><label for="showGrid" data-i18n="showGrid">Сітка / осі</label></div>
     <div class="row check"><input type="checkbox" id="animateFlow" data-needs-3d><label for="animateFlow" data-i18n="flowAnimated">Анімувати потоки</label></div>
@@ -163,42 +164,53 @@
     <div class="hint" data-i18n="roomHint">Оцінка для середньої смуги України. Значення — орієнтир, не сертифікація.</div>
   </div></details>
 
-  <details open><summary data-i18n="secPhys">Фізика v5</summary><div class="body" id="physics">
+  <details open><summary data-i18n="secPhys">Розрахунок (модельна оцінка)</summary><div class="body" id="physics">
     <div class="kpi">
-      <div class="card"><span data-i18n="kEff">Корисний ККД</span><b id="m-eff">—</b></div>
+      <div class="card"><span data-i18n="kEff">Корисний ККД (розрахунок)</span><b id="m-eff">—</b></div>
       <div class="card"><span data-i18n="kKw">Потужність</span><b id="m-kw">—</b></div>
       <div class="card"><span data-i18n="kBurn">Горіння</span><b id="m-burn">—</b></div>
       <div class="card"><span data-i18n="kDraft">Тяга / топка</span><b id="m-draft">—</b></div>
+      <div class="calc-note" data-i18n="calcNote">Розрахункове значення, у реальності коливається (вологість дров, тяга, погода).</div>
     </div>
+    <div class="safety-short" id="safetyShort" role="note"></div>
     <div class="hint disclaimer" data-i18n="transitionDisclaimer">Модель стаціонарна: рахує лише усталений режим горіння, без часової осі. Розпал і прогрів, дозавантаження та догоряння вугілля не моделюються — у цих фазах фактичні ККД, потужність, температури й димність інші. Режим «start-up» — той самий усталений розрахунок з іншими заслінками, а не модель прогріву.</div>
     <ul id="warnings"></ul>
   </div></details>
+
+  <details id="safetyBlock"><summary data-i18n="secSafety">Монтаж і безпека</summary><div class="body" id="safetyFull"></div></details>
 
   <details open><summary data-i18n="secValidation">Перевірка конфігурації</summary><div class="body" id="validation">
     <ul id="validationList"></ul>
   </div></details>
 
-  <details><summary data-i18n="secFlow">Expert: airflow / потоки</summary><div class="body" id="airflowMetrics">
+  <details><summary data-i18n="secFlow">Expert: потоки й температури (модельна оцінка)</summary><div class="body" id="airflowMetrics">
     <div class="flow-grid">
       <div><span data-i18n="secondaryArea">Площа secondary</span><b id="m-secondary-area">—</b></div>
       <div><span data-i18n="secondaryVelocity">Швидкість secondary</span><b id="m-secondary-velocity">—</b></div>
-      <div><span data-i18n="secondaryPreheat">Підігрів secondary</span><b id="m-secondary-preheat">—</b></div>
       <div><span data-i18n="airwashArea">Площа air-wash</span><b id="m-airwash-area">—</b></div>
       <div><span data-i18n="airwashVelocity">Швидкість air-wash</span><b id="m-airwash-velocity">—</b></div>
-      <div><span data-i18n="airwashPreheat">Підігрів air-wash</span><b id="m-airwash-preheat">—</b></div>
-      <div><span data-i18n="combustionTemp">Температура допалювання</span><b id="m-combustion-temp">—</b></div>
-      <div><span data-i18n="flueModelTemp">Розрахункова температура димоходу</span><b id="m-flue-temp">—</b></div>
       <div><span data-i18n="gasResidence">Час газів у каналі</span><b id="m-residence">—</b></div>
       <div><span data-i18n="flueLoss">Втрати через димохід</span><b id="m-flue-loss">—</b></div>
-      <div><span data-i18n="thermalEff">Допалювання → корисний ККД</span><b id="m-thermal-eff">—</b></div>
+      <div><span data-i18n="thermalEff">ККД допалювання → корисний ККД (розрахунок)</span><b id="m-thermal-eff">—</b></div>
       <div><span data-i18n="secStatus">Вторинне горіння</span><b id="m-secondary-active">—</b></div>
       <div><span data-i18n="equivRatio">Надлишок повітря Φ</span><b id="m-equiv-ratio">—</b></div>
-      <div><span data-i18n="exitFlueTemp">T димових газів (вихід)</span><b id="m-exit-flue">—</b></div>
       <div><span data-i18n="tertiaryAreaLbl">Площа tertiary</span><b id="m-tertiary-area">—</b></div>
       <div><span data-i18n="intakeAreaLbl">Нижній вхід: відкрито / повна</span><b id="m-intake-area">—</b></div>
       <div><span data-i18n="intakePathLbl">Secondary: шлях (послідовно)</span><b id="m-intake-path">—</b></div>
       <div><span data-i18n="roomPipeGain">Тепло патрубка в кімнату</span><b id="m-room-pipe">—</b></div>
     </div>
+    <!-- Усі температури блоку разом (реєстр: js/temperatures.js): T повітря після підігріву й T газу вздовж його шляху.
+         Кожен підпис називає роль, місце в тракті й джерело («модельна оцінка»); значення ставить renderPhysics із реєстру. -->
+    <div class="flow-grid temps">
+      <div><span data-i18n="secondaryPreheat">T повітря secondary після підігріву — модельна оцінка</span><b id="m-secondary-preheat">—</b></div>
+      <div><span data-i18n="airwashPreheat">T повітря air-wash після підігріву — модельна оцінка</span><b id="m-airwash-preheat">—</b></div>
+      <div><span data-i18n="combustionTemp">T газу в зоні допалювання — модельна оцінка</span><b id="m-combustion-temp">—</b></div>
+      <div><span data-i18n="flueModelTemp">T газу за теплообмінними ходами печі (до патрубка) — модельна оцінка</span><b id="m-flue-temp">—</b></div>
+      <div><span data-i18n="stackGas">T газу на вході в димохід — модельна оцінка</span><b id="m-stack-gas">—</b></div>
+      <div><span data-i18n="exitFlueTemp">T газу на виході з димоходу — модельна оцінка</span><b id="m-exit-flue">—</b></div>
+    </div>
+    <div class="calc-note" data-i18n="calcNote">Розрахункове значення, у реальності коливається (вологість дров, тяга, погода).</div>
+    <div class="hint" data-i18n="tempChainHint">Температури газу — модельні оцінки для різних точок його шляху, а не один виміряний профіль: їх обчислюють окремо, тож між сусідніми значеннями може бути стрибок. T допалювання й T за теплообмінними ходами задають ККД і «Втрати через димохід», T на вході в димохід — тягу, T на виході — ризик креозоту. Ваші виміри (Test Burn) у модель не входять.</div>
   </div></details>
 
   <details><summary data-i18n="secTest">Test Burn / тестове горіння</summary><div class="body" id="testBurn">
@@ -210,10 +222,10 @@
     <div id="loadRecommendation" class="sub"></div>
     <div class="row"><label><span data-i18n="measuredBurn">Фактичне горіння</span> <output id="measuredBurnHours-v"></output></label><input type="range" id="measuredBurnHours" min="0.1" max="30" step="0.1"></div>
     <div class="row"><label><span data-i18n="usefulHeat">Виміряне корисне тепло</span> <output id="measuredUsefulHeatKwh-v"></output></label><input type="range" id="measuredUsefulHeatKwh" min="0" max="100" step="0.1"></div>
-    <div class="row"><label><span data-i18n="flueTemp">Температура димоходу</span> <output id="flueTempC-v"></output></label><input type="range" id="flueTempC" min="20" max="800" step="5"></div>
-    <div class="row"><label><span data-i18n="stoveTemp">Температура верху</span> <output id="stoveTopTempC-v"></output></label><input type="range" id="stoveTopTempC" min="20" max="1000" step="5"></div>
-    <div class="row"><label><span data-i18n="glassTemp">Температура скла</span> <output id="glassTempC-v"></output></label><input type="range" id="glassTempC" min="20" max="600" step="5"></div>
-    <div class="hint" data-i18n="tbRefTempsHint">Температури димоходу, верху й скла — довідкові: у розрахунок і журнал не входять (використовується лише перевірка «скло не гарячіше за верх»).</div>
+    <div class="row"><label><span data-i18n="flueTemp">T димоходу — ваш вимір, у модель не входить</span> <output id="flueTempC-v"></output></label><input type="range" id="flueTempC" min="20" max="800" step="5"></div>
+    <div class="row"><label><span data-i18n="stoveTemp">T верху печі — ваш вимір, у модель не входить</span> <output id="stoveTopTempC-v"></output></label><input type="range" id="stoveTopTempC" min="20" max="1000" step="5"></div>
+    <div class="row"><label><span data-i18n="glassTemp">T скла — ваш вимір, у модель не входить</span> <output id="glassTempC-v"></output></label><input type="range" id="glassTempC" min="20" max="600" step="5"></div>
+    <div class="hint" data-i18n="tbRefTempsHint">Три температури вище — ваші власні виміри для довідки: у розрахунок моделі й у CSV журналу вони не входять (лише зберігаються разом із налаштуваннями печі). Використовується тільки перевірка «скло не гарячіше за верх». Початкові значення слайдерів — лише приклад: введіть власні виміри. Модельні температури — окремо, у блоці «Expert».</div>
     <div class="row"><label><span data-i18n="smokeOpacity">Видимість диму (3D)</span> <output id="smokeOpacityPct-v"></output></label><input type="range" id="smokeOpacityPct" min="0" max="100" step="1"><div class="hint" data-i18n="smokeHint">Лише 3D-візуалізація: видимість диму в моделі (0% — дим вимкнено, 100% — густий). На розрахунок не впливає, це не лабораторний PM/CO вимір.</div></div>
     <div class="row check"><input type="checkbox" id="excludeStartUp"><label for="excludeStartUp" data-i18n="calExcludeStartUp">Не калібрувати start-up (перехідний процес)</label></div>
     <div class="hint" data-i18n="calStartUpHint">Start-up — перехідний процес: модель його не описує, тому за замовчуванням його записи не входять у калібрування.</div>
@@ -257,9 +269,9 @@
   <ol id="tourList">
     <li><b>Бафль</b> — подовжує шлях газів, піднімає догорання. Контролюй висоту/кут/зазор.</li>
     <li><b>Air-wash</b> — щілина над склом + приток. Вузька щілина + сильний вогонь = кіптява.</li>
-    <li><b>Режими</b> — пресет повітря і полум'я. Фізика v3 враховує площі каналів і підігрів.</li>
+    <li><b>Режими</b> — пресет повітря і полум'я. Розрахунок (модельна оцінка) враховує площі каналів і підігрів.</li>
     <li><b>Креслення</b> — front/side/top з SVG-розмірами. Камера фіксується.</li>
-    <li><b>Експорт</b> — GLTF/STL для виробництва, JSON — для обміну конфігом.</li>
+    <li><b>Експорт</b> - GLTF/STL: 3D-модель для перегляду й обміну (у файлі немає нотатки безпеки); для виробництва - креслення SVG, DXF і BOM (оцінка, не сертифікований проєкт); JSON - для обміну конфігом.</li>
   </ol>
   <button id="closeTour" data-i18n="tourClose">Зрозуміло</button>
 </div></div>

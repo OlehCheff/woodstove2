@@ -17,6 +17,8 @@ import { STR, TB_TXT, WARN_TXT, WARN_ARG, VALIDATION_TXT, OUTLET_TXT, TOUR, getL
 import { html, raw, setHtml, writeHtml } from './html.js';
 import { JOURNAL_KEY, JOURNAL_MAX, parseJournal, appendEntry, csvField, csvDate } from './journal.js';
 import { createToaster } from './toast.js';
+import { safetyShortLine, safetyHtml, safetyPrintHtml, safetyShortPrintHtml, safetyNoticeText, sharedNotice } from './safety.js';
+import { MODEL_TEMPS, USER_TEMPS } from './temperatures.js';
 
 let lang = getLang();
 const t = (k) => (STR[lang] && STR[lang][k]) || STR.uk[k] || k;
@@ -38,15 +40,17 @@ const cache = new Map(); // кеш матеріалів
 const COMPARE_KEY = 'woodstove2CompareV1';
 
 // Неблокуючі повідомлення (#notices). Текст береться за ключем і перекладається
-// при зміні мови (data-notice), тож uk/en завжди актуальні.
+// при зміні мови (data-notice), тож uk/en завжди актуальні. Ключі безпеки (js/safety.js) мають складений
+// текст, якого немає в STR (інакше короткий рядок дублювався б): його віддає safetyNoticeText().
+const noticeText = (key) => safetyNoticeText(key, lang) ?? t(key);
 function showNotice(key, kind = 'info') {
   const box = document.getElementById('notices');
   if (!box) return;
   if ([...box.children].some((n) => n.dataset.notice === key)) return; // без дублів
   const el = document.createElement('div');
-  el.className = 'notice' + (kind === 'error' ? ' error' : '');
+  el.className = 'notice' + (kind === 'error' ? ' error' : kind === 'warn' ? ' warn' : '');
   el.dataset.notice = key;
-  const text = document.createElement('span'); text.textContent = t(key);
+  const text = document.createElement('span'); text.textContent = noticeText(key);
   const close = document.createElement('button'); close.type = 'button'; close.className = 'ghost';
   close.textContent = '×'; close.title = t('noticeClose'); close.setAttribute('aria-label', t('noticeClose'));
   close.addEventListener('click', () => el.remove());
@@ -56,8 +60,9 @@ function showNotice(key, kind = 'info') {
 const noticeKind = (key) => (key.startsWith('importErr_') || key.startsWith('shareErr_') || key === 'bootFailed' ? 'error' : 'info');
 function retranslateNotices() {
   document.querySelectorAll('#notices .notice').forEach((el) => {
-    el.querySelector('span').textContent = t(el.dataset.notice);
-    el.querySelector('button').title = t('noticeClose');
+    el.querySelector('span').textContent = noticeText(el.dataset.notice);
+    const b = el.querySelector('button');
+    b.title = t('noticeClose'); b.setAttribute('aria-label', t('noticeClose'));
   });
 }
 
@@ -210,10 +215,16 @@ function heatColor(t, lo, hi) {
 function applyThermalZones(metrics = null) {
   const on = config.visibility.thermal;
   if (refs.thermalZones) refs.thermalZones.visible = on;
+  // Легенда зон (текст) видна лише при увімкненому чекбоксі: кольори — модельна оцінка, у кожної зони своя шкала.
+  const legend = document.getElementById('thermalZonesHint');
+  if (legend) legend.hidden = !on;
   if (!on || !metrics) return;
-  if (refs.zoneFirebox) refs.zoneFirebox.material.color.copy(heatColor(metrics.combustionTempC, 420, 1100));
-  if (refs.zoneAfterburn) refs.zoneAfterburn.material.color.copy(heatColor(metrics.baffleExitTempC, 160, 900));
-  if (refs.zoneChimney) refs.zoneChimney.material.color.copy(heatColor(metrics.modeledFlueTempC, 120, 650));
+  // Яка температура фарбує яку зону й у якій шкалі — у реєстрі температур (js/temperatures.js, поле zone); значення
+  // метрик і межі шкал ті самі, що були тут літералами (420–1100, 160–900, 120–650): колір не змінився.
+  for (const row of MODEL_TEMPS) {
+    const mesh = row.zone && refs[row.zone.mesh];
+    if (mesh) mesh.material.color.copy(heatColor(metrics[row.metric], row.zone.lo, row.zone.hi));
+  }
 }
 function applyExplode(snap = 0) {
   if (snap) explodeCur = explodeTarget;
@@ -343,18 +354,19 @@ function renderPhysics() {
   document.getElementById('m-draft').textContent = `${r.metrics.draftPa} ${t('unitPa')} · ${r.metrics.fireboxLiters} ${t('unitL')}`;
   document.getElementById('m-secondary-area').textContent = `${r.metrics.secondaryOpeningAreaCm2} cm²`;
   document.getElementById('m-secondary-velocity').textContent = `${r.metrics.secondaryVelocityMs} m/s`;
-  document.getElementById('m-secondary-preheat').textContent = `${r.metrics.secondaryPreheatC} °C`;
   document.getElementById('m-airwash-area').textContent = `${r.metrics.airWashOpeningAreaCm2} cm²`;
   document.getElementById('m-airwash-velocity').textContent = `${r.metrics.airWashVelocityMs} m/s`;
-  document.getElementById('m-airwash-preheat').textContent = `${r.metrics.airWashPreheatC} °C`;
-  document.getElementById('m-combustion-temp').textContent = `${r.metrics.combustionTempC} °C`;
-  document.getElementById('m-flue-temp').textContent = `${r.metrics.modeledFlueTempC} °C`;
+  // Усі модельні температури блоку Expert (T повітря після підігріву, допалювання, за теплообмінником, вхід і вихід
+  // димоходу) ставляться з реєстру js/temperatures.js: підпис, джерело й місце в тракті живуть там, а не по рядках.
+  for (const row of MODEL_TEMPS) {
+    const el = row.cell ? document.getElementById(row.cell) : null;
+    if (el) el.textContent = `${r.metrics[row.metric]} °C`;
+  }
   document.getElementById('m-residence').textContent = `${r.metrics.gasResidenceSeconds} s`;
   document.getElementById('m-flue-loss').textContent = `${r.metrics.flueLossPct}%`;
   document.getElementById('m-thermal-eff').textContent = `${r.metrics.combustionEfficiencyPct}% → ${r.metrics.efficiencyPct}%`;
   document.getElementById('m-secondary-active').textContent = r.metrics.secondaryActive ? t('secActive') : t('secInactive');
   document.getElementById('m-equiv-ratio').textContent = `${r.metrics.equivalenceRatio} (λ${r.metrics.lambda})`;
-  document.getElementById('m-exit-flue').textContent = `${r.metrics.exitFlueTempC} °C`;
   document.getElementById('m-tertiary-area').textContent = `${r.metrics.tertiaryAreaCm2} cm²`;
   // Нижній вхід secondary: «відкрито / повна» і послідовна площа шляху.
   // Прочерк — коли каналу фізично немає (низькі ніжки або опція вимкнена).
@@ -466,7 +478,12 @@ function renderTestBurn() {
   if (loadOutput) loadOutput.textContent = `${loadKg} ${t('unitKg')}`;
   const recommendation = document.getElementById('loadRecommendation');
   if (recommendation) recommendation.textContent = `${t('recommendedLoad')}: ${predicted.metrics.recommendedLoadKg} ${t('unitKg')} · ${t('maxLoad')}: ${predicted.metrics.maxLoadKg} ${t('unitKg')}`;
-  const tempSummary = `${test.flueTempC}°C / ${test.stoveTopTempC}°C / ${test.glassTempC}°C · ${t('smokeShort')} ${test.smokeOpacityPct}%`;
+  // Три температури — ВАШІ виміри (у модель не входять): кожна з назвою, а не голі числа (раніше «260°C / 420°C / 180°C»).
+  // Дим — не вимір, а 3D-налаштування, тому відокремлений крапкою з комою й позначений (3D).
+  const readings = USER_TEMPS.map((row) => `${t(row.short)} ${test[row.field]}°C`).join(' · ');
+  // Слайдери мають початкові значення; доки їх не змінили, це приклад, а не «ваші виміри».
+  const isExample = USER_TEMPS.every((row) => test[row.field] === defaultConfig.testBurn[row.field]);
+  const tempSummary = `${t(isExample ? 'tbExampleReadings' : 'tbYourReadings')}: ${readings}; ${t('smokeShort')} (3D) ${test.smokeOpacityPct}%`;
   if (!r.hasMeasurement) {
     setHtml(target, html`<div><b>${t('predicted')}:</b> ${predicted.metrics.heatOutputKw} ${t('unitKw')} · ${predicted.metrics.efficiencyPct}% (${t('modelBurnHours')} ${predicted.metrics.burnTimeHours} ${t('unitH')})</div>
       <div><b>${t('fuelInput')}:</b> ${r.fuelInputPowerKw.toFixed(2)} ${t('unitKw')} · ${r.fuelEnergyKwh.toFixed(1)} ${t('unitKwh')}</div>
@@ -507,6 +524,7 @@ function takeSnapshot() {
   return { config: structuredClone(config), journal, explodeTarget, cam: camera.position.toArray() };
 }
 function restoreSnapshot(snap) {
+  if (snap.dropNotice) document.querySelector(`#notices .notice[data-notice="${snap.dropNotice}"]`)?.remove();
   config = snap.config;
   setRawJournal(snap.journal);
   explodeTarget = snap.explodeTarget; explodeCur = explodeTarget;
@@ -697,7 +715,8 @@ function renderCompare() {
   const current = getCompareMetrics(config);
   // Збережене порівняння - недовірені дані (localStorage), тож значення екрануються.
   const rows = Object.keys(current).map((key) => html`<tr><td>${key}</td><td>${before[key]}</td><td>${current[key]}</td></tr>`);
-  setHtml(target, html`<table class="compare-table"><thead><tr><th></th><th>${t('compareSaved')}</th><th>${t('compareCurrent')}</th></tr></thead><tbody>${rows}</tbody></table>`);
+  // Під таблицею — та сама підказка «розрахункове значення», що біля ККД на екрані (calcNote, одне джерело в i18n.js).
+  setHtml(target, html`<table class="compare-table"><thead><tr><th></th><th>${t('compareSaved')}</th><th>${t('compareCurrent')}</th></tr></thead><tbody>${rows}</tbody></table><p class="calc-note">${t('calcNote')}</p>`);
 }
 
 function downloadBlob(blob, filename) {
@@ -851,10 +870,12 @@ function printReport() {
     try { report.opener = null; } catch { /* ignore */ }
     const metrics = getCompareMetrics(config);
     const rows = Object.entries(metrics).map(([key, value]) => html`<tr><td>${key}</td><td>${value}</td></tr>`);
+    // Безпека (js/safety.js): короткий рядок «оцінка, не сертифікація» - угорі звіту, під датою; повна інструкція -
+    // окремою сторінкою після звіту (розрив сторінки в самому елементі) і до скрипта друку, щоб потрапити в документ.
     // Статичний <script> і <style> - константи з коду (raw); усе динамічне екранується в html``.
     const img = dataUrl ? html`<img id="repImg" src="${dataUrl}">` : '';
     const printJs = dataUrl ? raw(`<script>document.getElementById('repImg').onload=function(){window.print()}<\/script>`) : raw('<script>window.print()<\/script>');
-    writeHtml(report.document, html`<!doctype html><html lang="${lang}"><head><title>${t('title')}</title><style>body{font:14px Arial;color:#172033;padding:24px}h1{font-size:22px}img{max-width:100%;background:#101318;border-radius:10px}table{border-collapse:collapse;margin-top:14px}td{border-bottom:1px solid #ddd;padding:7px 14px 7px 0}</style></head><body><h1>🔥 Woodstove 2</h1><p>${new Date().toLocaleString()}</p>${img}${printVerdictBlock()}<table>${rows}</table><p style="font-size:12px;color:#8a4b00;max-width:760px">${t('transitionDisclaimer')}</p><p style="font-size:12px;color:#555">${t('bomProdNote')}</p>${printJs}</body></html>`);
+    writeHtml(report.document, html`<!doctype html><html lang="${lang}"><head><title>${t('title')}</title><style>body{font:14px Arial;color:#172033;padding:24px}h1{font-size:22px}img{max-width:100%;max-height:340px;background:#101318;border-radius:10px}table{border-collapse:collapse;margin-top:14px}td{border-bottom:1px solid #ddd;padding:7px 14px 7px 0}.safety-print h2{font-size:18px;margin:0 0 10px}.safety-print p,.safety-print ol{font-size:13px;line-height:1.45;max-width:760px}.safety-print p{margin:0 0 12px}.safety-print ol{padding-left:22px}.safety-print li{margin:0 0 8px;break-inside:avoid;page-break-inside:avoid}</style></head><body><h1>🔥 Woodstove 2</h1><p>${new Date().toLocaleString()}</p>${safetyShortPrintHtml(lang)}${img}${printVerdictBlock()}<table>${rows}</table><p style="font-size:11px;color:#555;font-style:italic;margin:6px 0 0">${t('calcNote')}</p><p style="font-size:12px;color:#8a4b00;max-width:760px">${t('transitionDisclaimer')}</p><p style="font-size:12px;color:#555">${t('bomProdNote')}</p>${safetyPrintHtml(lang)}${printJs}</body></html>`);
     report.document.close();
   } catch(e) { console.error('Print report failed:', e); alert(lang === 'en' ? 'Print failed' : 'Друк не вдався'); }
 }
@@ -940,9 +961,19 @@ function warnText(code, fallback, m) {
   }
   return entry || fallback;
 }
+// Безпека (js/safety.js): короткий рядок під KPI (завжди видимий) і повна інструкція в згорнутому блоці «Монтаж і
+// безпека». Обидва - мовою інтерфейсу. Тексту немає ні в index.html, ні тут: лише в SAFETY_TXT (i18n.js).
+function renderSafety() {
+  const short = document.getElementById('safetyShort');
+  if (short) short.textContent = safetyShortLine(lang);
+  const full = document.getElementById('safetyFull');
+  if (full) setHtml(full, safetyHtml(lang));
+}
 function applyI18n() {
   document.documentElement.lang = lang === 'en' ? 'en' : 'uk';
   document.title = t('title');
+  // Першим кроком: збій будь-якого з наступних не має лишити екран без застереження.
+  safe(renderSafety, 'safety');
   document.querySelectorAll('[data-i18n]').forEach((el) => {
     const k = el.getAttribute('data-i18n');
     if (STR[lang][k] && el.id !== 'toggleDoor') el.textContent = STR[lang][k];
@@ -1105,7 +1136,7 @@ function bindUI() {
       if (k === 'section') applySection();
       else if (k === 'grid') applyGrid();
       else if (k === 'thermal') applyThermalZones(PhysicsModel.evaluate(config).metrics);
-      else if (k === 'shields') rebuildStove();
+      else if (k === 'shields') { rebuildStove(); safe(renderPhysics, 'shields.physics'); }
       else applyVisibility();
     });
   }
@@ -1328,8 +1359,13 @@ for (const key of boot.notices) safe(() => showNotice(key, noticeKind(key)), 'no
 // Поділена піч відкрита і збережена одразу; попередній проєкт повертається «Скасувати».
 if (boot.previous) safe(() => {
   const snap = takeSnapshot(); snap.config = boot.previous;
+  // «Скасувати» повертає власну піч, тож застереження про чуже посилання знімається разом із цим.
+  snap.dropNotice = 'safetyShared';
   offerUndo('shareOpened', snap);
 }, 'shareOpened');
+// Конфіг із чужого посилання не перевірений: окреме повідомлення, що лишається до закриття (тост «Скасувати» зникає
+// за 9 с або після першої правки). Звичайний старт і зіпсоване посилання повідомлення не дають (js/safety.js).
+safe(() => { const n = sharedNotice(boot, lang); if (n) showNotice(n.key, n.kind); }, 'safetyShared');
 safe(() => document.getElementById('panel').addEventListener('input', () => { if (undoOpen) toaster.dismiss('edit'); }, true), 'undoGuard');
 safe(() => document.getElementById('panel').addEventListener('change', () => { if (undoOpen) toaster.dismiss('edit'); }, true), 'undoGuard');
 safe(rebuildStove, 'rebuildStove'); safe(applyViewMode, 'applyViewMode');
