@@ -172,10 +172,11 @@
       <div class="card"><span data-i18n="kDraft">Тяга / топка</span><b id="m-draft">—</b></div>
       <div class="calc-note" data-i18n="calcNote">Розрахункове значення, у реальності коливається (вологість дров, тяга, погода).</div>
     </div>
-    <div class="safety-short" id="safetyShort" role="note"></div>
     <div class="hint disclaimer" data-i18n="transitionDisclaimer">Модель стаціонарна: рахує лише усталений режим горіння, без часової осі. Розпал і прогрів, дозавантаження та догоряння вугілля не моделюються — у цих фазах фактичні ККД, потужність, температури й димність інші. Режим «start-up» — той самий усталений розрахунок з іншими заслінками, а не модель прогріву.</div>
     <ul id="warnings"></ul>
   </div></details>
+
+  <div class="safety-short" id="safetyShort" role="note"></div>
 
   <details id="safetyBlock"><summary data-i18n="secSafety">Монтаж і безпека</summary><div class="body" id="safetyFull"></div></details>
 
@@ -216,7 +217,7 @@
   <details><summary data-i18n="secTest">Test Burn / тестове горіння</summary><div class="body" id="testBurn">
     <div class="row"><label data-i18n="woodSpecies">Порода дров</label><select id="woodSpecies"><option value="birch" data-i18n="spBirch">Береза</option><option value="oak" data-i18n="spOak">Дуб</option><option value="pine" data-i18n="spPine">Сосна</option><option value="spruce" data-i18n="spSpruce">Ялина</option><option value="alder" data-i18n="spAlder">Вільха</option></select></div>
     <div class="row"><label><span data-i18n="moisture">Вологість дров (вся модель)</span> <output id="woodMoisturePct-v"></output></label><input type="range" id="woodMoisturePct" min="8" max="35" step="1"></div>
-    <div class="hint" data-i18n="moistureHint">Вологість дров — параметр усієї моделі, не лише Test Burn: вона змінює ККД, потужність, температуру допалювання, час горіння і попередження в усіх показниках.</div>
+    <div class="hint" data-i18n="moistureHint">Вологість дров — параметр усієї моделі, не лише Test Burn: вона змінює ККД, потужність, температуру допалювання, час горіння і попередження в усіх показниках. Модель не переносить вологість на ризик креозоту: у реальності вологі дрова креозоту додають.</div>
     <div class="row"><label data-i18n="load">Маса закладки</label><select id="loadMode"><option value="auto" data-i18n="loadAuto">Авто від топки</option><option value="manual" data-i18n="loadManual">Ручне значення</option></select></div>
     <div class="row"><label><span data-i18n="load">Маса закладки</span> <output id="loadKg-v"></output></label><input type="range" id="loadKg" min="1" max="30" step="0.5"></div>
     <div id="loadRecommendation" class="sub"></div>
@@ -271,7 +272,7 @@
     <li><b>Air-wash</b> — щілина над склом + приток. Вузька щілина + сильний вогонь = кіптява.</li>
     <li><b>Режими</b> — пресет повітря і полум'я. Розрахунок (модельна оцінка) враховує площі каналів і підігрів.</li>
     <li><b>Креслення</b> — front/side/top з SVG-розмірами. Камера фіксується.</li>
-    <li><b>Експорт</b> - GLTF/STL: 3D-модель для перегляду й обміну (у файлі немає нотатки безпеки); для виробництва - креслення SVG, DXF і BOM (оцінка, не сертифікований проєкт); JSON - для обміну конфігом.</li>
+    <li><b>Експорт</b> - GLTF/STL: 3D-модель для перегляду й обміну (у файлі немає нотатки безпеки); для виробництва - креслення SVG, DXF і BOM (оцінка, а не проєкт, експертиза чи сертифікація); JSON - для обміну конфігом.</li>
   </ol>
   <button id="closeTour" data-i18n="tourClose">Зрозуміло</button>
 </div></div>

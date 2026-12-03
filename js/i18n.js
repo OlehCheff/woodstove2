@@ -78,7 +78,7 @@ export const STR = {
     flueTemp: 'T димоходу — ваш вимір, у модель не входить', stoveTemp: 'T верху печі — ваш вимір, у модель не входить', glassTemp: 'T скла — ваш вимір, у модель не входить',
     tbYourReadings: 'Ваші виміри (не в моделі)', tbExampleReadings: 'Початкові значення (приклад, не ваші виміри)', tbShortFlue: 'димохід', tbShortTop: 'верх', tbShortGlass: 'скло',
     smokeOpacity: 'Видимість диму (3D)', smokeShort: 'дим',
-     saveTest: 'Зберегти тест', modelBurnHours: 'модельний час горіння', moistureHint: 'Вологість дров — параметр усієї моделі, не лише Test Burn: вона змінює ККД, потужність, температуру допалювання, час горіння і попередження в усіх показниках.', testSaveBlocked: 'Тест не збережено: віддача перевищує енергію палива - перевірте ввід.', predicted: 'Прогноз', measured: 'Виміряно', error: 'Відхилення від моделі', fuelInput: 'Хімічна потужність палива', needUsefulHeat: 'Введіть корисне тепло для незалежного вимірювання',
+     saveTest: 'Зберегти тест', modelBurnHours: 'модельний час горіння', moistureHint: 'Вологість дров — параметр усієї моделі, не лише Test Burn: вона змінює ККД, потужність, температуру допалювання, час горіння і попередження в усіх показниках. Модель не переносить вологість на ризик креозоту: у реальності вологі дрова креозоту додають.', testSaveBlocked: 'Тест не збережено: віддача перевищує енергію палива - перевірте ввід.', predicted: 'Прогноз', measured: 'Виміряно', error: 'Відхилення від моделі', fuelInput: 'Хімічна потужність палива', needUsefulHeat: 'Введіть корисне тепло для незалежного вимірювання',
      exportCsv: 'Журнал CSV ⤓', clearLog: 'Очистити журнал', noTestsYet: 'Журнал тестів порожній.',
      exportBom: 'BOM CSV ⤓', exportDrawing: 'Креслення SVG ⤓', exportDxf: 'Розгортка DXF ⤓',
      bomSteel: 'Сталь', bomArea: 'Площа деталей (метал)', bomBrick: 'Шамот', bomTotal: 'Загальна маса',
@@ -206,7 +206,7 @@ export const STR = {
     flueTemp: 'Flue temp. — your reading, not used by the model', stoveTemp: 'Stove-top temp. — your reading, not used by the model', glassTemp: 'Glass temp. — your reading, not used by the model',
     tbYourReadings: 'Your readings (not in the model)', tbExampleReadings: 'Default values (an example, not your readings)', tbShortFlue: 'flue', tbShortTop: 'top', tbShortGlass: 'glass',
     smokeOpacity: 'Smoke visibility (3D)', smokeShort: 'smoke',
-     saveTest: 'Save test', modelBurnHours: 'model burn time', moistureHint: 'Wood moisture is a whole-model parameter, not only for Test Burn: it changes efficiency, output, afterburn temperature, burn time and warnings in all readouts.', testSaveBlocked: 'Test not saved: output exceeds fuel energy - check the input.', predicted: 'Predicted', measured: 'Measured', error: 'Model deviation', fuelInput: 'Fuel input power', needUsefulHeat: 'Enter useful heat for an independent measurement',
+     saveTest: 'Save test', modelBurnHours: 'model burn time', moistureHint: 'Wood moisture is a whole-model parameter, not only for Test Burn: it changes efficiency, output, afterburn temperature, burn time and warnings in all readouts. The model does not factor moisture into creosote risk: in reality, wet wood produces more creosote.', testSaveBlocked: 'Test not saved: output exceeds fuel energy - check the input.', predicted: 'Predicted', measured: 'Measured', error: 'Model deviation', fuelInput: 'Fuel input power', needUsefulHeat: 'Enter useful heat for an independent measurement',
      exportCsv: 'Log CSV ⤓', clearLog: 'Clear log', noTestsYet: 'Test log is empty.',
      exportBom: 'BOM CSV ⤓', exportDrawing: 'Drawing SVG ⤓', exportDxf: 'Cut DXF ⤓',
      bomSteel: 'Steel', bomArea: 'Part area (metal)', bomBrick: 'Firebrick', bomTotal: 'Total mass',
@@ -395,7 +395,9 @@ export const WARN_TXT = {
     AIRWASH_LOW: 'Недостатнє покриття скла повітряною завісою.',
     // Тексти з температурою несуть позначку джерела: це модельна оцінка (кластер L; тест звіряє всі тексти з «°C»).
     STEEL_OVERHEAT: (c) => `Корпус ~${c}°C (модельна оцінка) при сталі ≤${STEEL_THIN_MM} мм: збільшіть ізоляцію або товщину сталі.`,
-    WET_WOOD: (m) => `Вологість ${m}% знижує температуру допалювання та ККД.`,
+    // Друге речення: модель не переносить вологість на ризик креозоту (T виходу газів із вологістю не падає; рішення власника
+    // не змінювати фізику), тож попередження прямо каже, що в реальності це не так. Без цифр; той самий текст — у physics-model.js.
+    WET_WOOD: (m) => `Вологість ${m}% знижує температуру допалювання та ККД. Модель не переносить вологість на ризик креозоту: у реальності вологі дрова креозоту додають.`,
     SECONDARY_INACTIVE: (c) => `Вторинне горіння не запалюється: T зони допалювання ${c}°C нижча за поріг запалювання (модельна оцінка).`,
     MIX_RICH: (p) => `Замало повітря (Φ=${p}): дим і CO. Додайте вторинне/третинне повітря.`,
     MIX_LEAN: (p) => `Багато повітря (Φ=${p}): зона охолоджується, зайві втрати.`,
@@ -418,7 +420,7 @@ export const WARN_TXT = {
     AIRWASH_JETS: 'Air-wash may jet: widen the slot or reduce intake.',
     AIRWASH_LOW: 'Air-wash coverage across the glass is too low.',
     STEEL_OVERHEAT: (c) => `Body ~${c}°C (model estimate) with ≤${STEEL_THIN_MM} mm steel: increase insulation or steel thickness.`,
-    WET_WOOD: (m) => `Moisture ${m}% lowers afterburn temperature and efficiency.`,
+    WET_WOOD: (m) => `Moisture ${m}% lowers afterburn temperature and efficiency. The model does not factor moisture into creosote risk: in reality, wet wood produces more creosote.`,
     SECONDARY_INACTIVE: (c) => `Secondary combustion does not ignite: afterburn-zone temperature ${c}°C is below the ignition threshold (model estimate).`,
     MIX_RICH: (p) => `Too little air (Φ=${p}): smoke and CO. Add secondary/tertiary air.`,
     MIX_LEAN: (p) => `Too much air (Φ=${p}): zone cools, extra losses.`,
@@ -512,31 +514,35 @@ export const TOUR = {
     '<b>Air-wash</b> — щілина над склом + приток. Вузька щілина + сильний вогонь = кіптява.',
     '<b>Режими</b> — пресет повітря і полум\'я. Розрахунок (модельна оцінка) враховує площі каналів і підігрів.',
     '<b>Креслення</b> — front/side/top з SVG-розмірами. Камера фіксується.',
-    '<b>Експорт</b> - GLTF/STL: 3D-модель для перегляду й обміну (у файлі немає нотатки безпеки); для виробництва - креслення SVG, DXF і BOM (оцінка, не сертифікований проєкт); JSON - для обміну конфігом.',
+    '<b>Експорт</b> - GLTF/STL: 3D-модель для перегляду й обміну (у файлі немає нотатки безпеки); для виробництва - креслення SVG, DXF і BOM (оцінка, а не проєкт, експертиза чи сертифікація); JSON - для обміну конфігом.',
   ],
   en: [
     '<b>Baffle</b> — lengthens gas path, boosts afterburning. Tune height/angle/gap.',
     '<b>Air-wash</b> — slot above glass + intake. Narrow slot + strong fire = soot.',
     '<b>Modes</b> — air & flame presets. The calculation (a model estimate) accounts for opening areas and preheat.',
     '<b>Drawings</b> — front/side/top with SVG dimensions. Camera is locked.',
-    '<b>Export</b> - GLTF/STL: a 3D model for viewing and sharing (the file carries no safety note); for fabrication use the SVG drawing, DXF and BOM (an estimate, not a certified design); JSON for sharing configs.',
+    '<b>Export</b> - GLTF/STL: a 3D model for viewing and sharing (the file carries no safety note); for fabrication use the SVG drawing, DXF and BOM (an estimate, not a design, expert review or certification); JSON for sharing configs.',
   ],
 };
 
 // «Загальна інструкція з безпеки» (фаза 3, кластер S) — ЄДИНЕ джерело тексту для всіх точок рішення: екран (короткий
-// рядок під KPI і блок «Монтаж і безпека»), друк, SVG-креслення, повідомлення про чуже посилання. Словами цього
-// блоку не користується ніхто напряму: js/safety.js віддає його як структуру, простий текст або безпечний HTML.
+// рядок під розділом «Розрахунок», поза його <details>, і блок «Монтаж і безпека»), друк, SVG-креслення, DXF, повідомлення
+// про чуже посилання й про конфіг із файлу JSON. Словами цього блоку не користується ніхто напряму: js/safety.js
+// віддає його як структуру, простий текст або безпечний HTML.
 // Український текст ЗАТВЕРДЖЕНО ВЛАСНИКОМ і подано дослівно (тест порівнює його з еталоном): без змін і доповнень.
 // Єдині числа в тексті: 85 °C, 20 °C, 101, 112 (нумерація 1..11 додається при показі). Назв нормативних документів
 // тут немає: лише загальне «чинні пожежні та будівельні норми». Англійський переклад — той самий зміст, без
 // доданих і змінених чисел.
 // Структура: heading; shortLine (короткий рядок, завжди видимий); sharedExtra (додається до короткого рядка, коли
-// відкрито конфіг із чужого посилання); statusTitle + status (вступний абзац повної інструкції); sections[11].
+// відкрито конфіг із чужого посилання); importedExtra (так само, коли конфіг завантажено з файлу JSON);
+// statusTitle + status (вступний абзац повної інструкції); sections[11]. Речення importedExtra затверджено власником
+// 2026-12-01 (uk); en — переклад за зразком sharedExtra.
 export const SAFETY_TXT = {
   uk: {
     heading: `Загальна інструкція з безпеки`,
     shortLine: `Розрахунок — спрощена модель з оціночними константами: це не проєкт, не експертиза і не сертифікація. Реальні значення відрізняються (вологість дров, тяга, погода, якість виготовлення). Перед будівництвом і монтажем прочитайте «Загальну інструкцію з безпеки».`,
     sharedExtra: `Це конфігурація з чужого посилання, вона не перевірена. Перевірте всі розміри й параметри самі.`,
+    importedExtra: `Це конфігурація з імпортованого файлу, вона не перевірена. Перевірте всі розміри й параметри самі.`,
     statusTitle: `Статус розрахунку`,
     status: `Це спрощена модель з оціночними константами, а не проєкт, експертиза чи сертифікація. Відповідальність за конструкцію, монтаж і експлуатацію лежить на тому, хто будує й користується піччю.`,
     sections: [
@@ -557,6 +563,7 @@ export const SAFETY_TXT = {
     heading: `General safety instruction`,
     shortLine: `The calculation is a simplified model with estimated constants: it is not a design, not an expert review and not a certification. Real values differ (wood moisture, draft, weather, build quality). Before construction and installation, read the "General safety instruction".`,
     sharedExtra: `This is a configuration from someone else's link and it has not been verified. Check all dimensions and parameters yourself.`,
+    importedExtra: `This is a configuration from an imported file and it has not been verified. Check all dimensions and parameters yourself.`,
     statusTitle: `About this calculation`,
     status: `This is a simplified model with estimated constants, not a design, expert review or certification. Responsibility for the construction, installation and operation of the stove lies with whoever builds and uses it.`,
     sections: [
@@ -575,6 +582,8 @@ export const SAFETY_TXT = {
   },
 };
 
-// Нотатка для DXF (затверджено власником). ЛИШЕ ASCII й однакова для обох мов: R12 не знає UTF-8, у файлі немає
-// кодової сторінки, тож кирилиця в DXF перетворилась би на «кракозябри». Без `%` і переносів рядка (див. safety.js).
-export const SAFETY_DXF_NOTE = 'ESTIMATE ONLY - NOT A CERTIFIED DESIGN. READ THE GENERAL SAFETY INSTRUCTION BEFORE BUILDING.';
+// Нотатка для DXF (затверджено власником; редакцію «NOT A DESIGN, EXPERT REVIEW OR CERTIFICATION» затверджено 2026-12-01:
+// вона дзеркалить український короткий рядок «не проєкт, не експертиза і не сертифікація»). ЛИШЕ ASCII й однакова для
+// обох мов: R12 не знає UTF-8, у файлі немає кодової сторінки, тож кирилиця в DXF перетворилась би на «кракозябри».
+// Без `%` і переносів рядка (див. safety.js).
+export const SAFETY_DXF_NOTE = 'ESTIMATE ONLY - NOT A DESIGN, EXPERT REVIEW OR CERTIFICATION. READ THE GENERAL SAFETY INSTRUCTION BEFORE BUILDING.';

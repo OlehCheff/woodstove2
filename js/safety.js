@@ -1,5 +1,6 @@
 // «Загальна інструкція з безпеки» і застереження «оцінка, не сертифікація» для ВСІХ точок рішення: екран (короткий
-// рядок під KPI й згортуваний блок «Монтаж і безпека»), друк, SVG-креслення, DXF, повідомлення про чуже посилання.
+// рядок під розділом «Розрахунок», поза його <details>, і згортуваний блок «Монтаж і безпека»), друк, SVG-креслення, DXF,
+// повідомлення про чуже посилання й про конфіг, завантажений із файлу JSON.
 // Текст живе в ОДНОМУ місці — SAFETY_TXT і SAFETY_DXF_NOTE у js/i18n.js; цей модуль лише віддає його в потрібному
 // вигляді (структура, простий текст, безпечний HTML) і не повторює жодного слова. Новий експорт документа бере
 // нотатку звідси, а не пише власну (правило в AGENTS.md).
@@ -11,6 +12,8 @@ import { html } from './html.js';
 // Ключ повідомлення в #notices про конфіг із чужого посилання. Його текст не лежить у STR (інакше це був би дубль
 // короткого рядка): app.js бере його через safetyNoticeText().
 export const SAFETY_SHARED_NOTICE_KEY = 'safetyShared';
+// Те саме для конфігу, завантаженого з файлу JSON (кнопка «JSON ⤒»): він такий самий неперевірений, як чужий лінк.
+export const SAFETY_IMPORT_NOTICE_KEY = 'safetyImported';
 
 // Найбільша ширина рядка футера SVG у символах. <text> у SVG сам не переноситься, тож короткий рядок розбивається
 // наперед. Значення СТАЛЕ (не залежить від ширини полотна): найвужче полотно креслення має ≈930 px під текст, а рядок
@@ -20,12 +23,13 @@ export const SAFETY_SVG_MAX_CHARS = 140;
 
 const dict = (lang) => SAFETY_TXT[lang] || SAFETY_TXT.uk;
 
-// Структура інструкції мовою lang: { heading, shortLine, sharedExtra, statusTitle, status, sections: [{ n, title, body }] },
-// n = 1..11 — нумерація при показі.
+// Структура інструкції мовою lang: { heading, shortLine, sharedExtra, importedExtra, statusTitle, status,
+// sections: [{ n, title, body }] }, n = 1..11 — нумерація при показі.
 export function safetyData(lang = 'uk') {
   const d = dict(lang);
   return {
-    heading: d.heading, shortLine: d.shortLine, sharedExtra: d.sharedExtra, statusTitle: d.statusTitle, status: d.status,
+    heading: d.heading, shortLine: d.shortLine, sharedExtra: d.sharedExtra, importedExtra: d.importedExtra,
+    statusTitle: d.statusTitle, status: d.status,
     sections: d.sections.map((s, i) => ({ n: i + 1, title: s.title, body: s.body })),
   };
 }
@@ -79,15 +83,24 @@ export const dxfAscii = (s) => String(s ?? '').replace(/[^\x20-\x7E]/g, ' ').rep
 // Нотатка для DXF: англійська константа з i18n.js, пропущена через dxfAscii (однакова для будь-якої мови).
 export const safetyDxfNote = () => dxfAscii(SAFETY_DXF_NOTE);
 
-// ---------- повідомлення про чуже посилання ----------
+// ---------- повідомлення про чуже посилання й про файл JSON ----------
 
 // Текст повідомлення: короткий рядок + додаток для чужого посилання (мовою отримувача).
 export function sharedNoticeText(lang = 'uk') {
   const d = dict(lang);
   return `${d.shortLine} ${d.sharedExtra}`;
 }
+// Текст повідомлення про конфіг із файлу JSON: короткий рядок + додаток про імпортований файл (мовою інтерфейсу).
+export function importedNoticeText(lang = 'uk') {
+  const d = dict(lang);
+  return `${d.shortLine} ${d.importedExtra}`;
+}
 // Текст повідомлення за ключем; null — це не ключ безпеки (тоді app.js бере звичайний переклад із STR).
-export const safetyNoticeText = (key, lang = 'uk') => (key === SAFETY_SHARED_NOTICE_KEY ? sharedNoticeText(lang) : null);
+export function safetyNoticeText(key, lang = 'uk') {
+  if (key === SAFETY_SHARED_NOTICE_KEY) return sharedNoticeText(lang);
+  if (key === SAFETY_IMPORT_NOTICE_KEY) return importedNoticeText(lang);
+  return null;
+}
 
 // Чиста логіка (без DOM): чи показувати застереження після старту. boot — результат bootState() (js/persist.js):
 // boot.previous !== null лише тоді, коли піч УСПІШНО відкрито з посилання. Звичайний старт і зіпсоване посилання

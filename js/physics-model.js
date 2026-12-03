@@ -543,7 +543,9 @@ export const PhysicsModel = {
     if (bodyTempC > 420 && steelMm <= STEEL_THIN_MM)
       warnings.push({ level: 'danger', code: 'STEEL_OVERHEAT', message: `Корпус ~${round(bodyTempC, 0)}°C при сталі ≤${STEEL_THIN_MM} мм: збільшіть ізоляцію або товщину сталі.` });
     if (moisturePct > 22)
-      warnings.push({ level: 'warn', code: 'WET_WOOD', message: `Вологість ${round(moisturePct, 0)}% знижує температуру допалювання та ККД.` });
+      // Друге речення — рішення власника: фізику не міняємо (T виходу газів із вологістю не падає), але прямо кажемо, що
+      // модель не переносить вологість на ризик креозоту. Текст дзеркалить WARN_TXT.uk.WET_WOOD (i18n.js; збіг перевіряє тест).
+      warnings.push({ level: 'warn', code: 'WET_WOOD', message: `Вологість ${round(moisturePct, 0)}% знижує температуру допалювання та ККД. Модель не переносить вологість на ризик креозоту: у реальності вологі дрова креозоту додають.` });
     if (!secondaryActive)
       warnings.push({ level: 'warn', code: 'SECONDARY_INACTIVE', message: `Вторинне горіння не запалюється: зона ${round(combustionTempC, 0)}°C < ${round(secondaryIgnitionC, 0)}°C.` });
     // Φ порівнюємо з тим самим округленням (2 знаки), що в повідомленні й на Φ-датчику (phiGaugeState).

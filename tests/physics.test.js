@@ -11,7 +11,7 @@ import { steelStrain, stainlessStrain, fireclayStrain, filletA } from '../js/pro
 import { designInternals } from '../js/autodesign.js';
 import { requiredPowerKw, sizeStoveForPower, evaluateRoom, PURPOSES, OVERSIZE_RATIO } from '../js/room.js';
 import { computeTestBurnCore, checkTestBurnPlausibility } from '../js/test-burn.js';
-import { TB_TXT } from '../js/i18n.js';
+import { TB_TXT, TOUR } from '../js/i18n.js';
 import * as TH from '../js/thresholds.js';
 import { MODEL_TEMPS, USER_TEMPS, HIDDEN_TEMP_METRICS } from '../js/temperatures.js';
 
@@ -2662,6 +2662,34 @@ for (const name of Object.keys(MODEL_PRESETS)) for (const m of ['start-up', 'low
   rootEl.children[rootEl.children.length - 1].children[1].listeners.click();
   ok(tst.isOpen() && closes.at(-1) === 'csv', 'keepOpen action (CSV export) leaves the toast on screen');
 
+  // --- вікно скасування (app.js: offerUndo + слухачі панелі): ПОВЕДІНКА справжнього коду з app.js на справжньому toast.js ---
+  // Інваріант: будь-яка правка в панелі закриває тост «Скасувати» (інакше «Скасувати» мовчки втратило б цю правку). Раніше
+  // прапорець undoOpen виставлявся ДО toaster.show(), а show() закривав попередній тост і його onClose скидав прапорець: коли другий
+  // тост «Скасувати» замінював перший, правка його вже не закривала. Код offerUndo беремо з app.js дослівно й виконуємо.
+  {
+    const appUndo = readJs('app.js').replace(/\r\n/g, '\n');
+    const a = appUndo.indexOf('let undoOpen = false;'), b = appUndo.indexOf('// Крок підтвердження', a);
+    ok(a > 0 && b > a && /undoOpen = true;/.test(appUndo.slice(a, b)), 'app.js: блок offerUndo (від «let undoOpen» до «Крок підтвердження») знайдено');
+    // Слухачі панелі: правка закриває тост лише поки відкрите вікно скасування (рядки, які імітує edit() нижче).
+    ok(/getElementById\('panel'\)\.addEventListener\('input', \(\) => \{ if \(undoOpen\) toaster\.dismiss\('edit'\); \}, true\)/.test(appUndo) && /getElementById\('panel'\)\.addEventListener\('change', \(\) => \{ if \(undoOpen\) toaster\.dismiss\('edit'\); \}, true\)/.test(appUndo), 'app.js: input/change у панелі (фаза перехоплення) закривають тост «Скасувати», лише поки undoOpen');
+    const toasterU = createToaster(mkEl('div'), { doc: { createElement: mkEl }, setT: () => 1, clearT: () => {} });
+    const undoApi = new Function('toaster', 't', 'UNDO_MS', 'restoreSnapshot', `${appUndo.slice(a, b)}\nreturn { offerUndo, isUndoOpen: () => undoOpen };`)(toasterU, (k) => k, 9000, () => {});
+    const edit = () => { if (undoApi.isUndoOpen()) toasterU.dismiss('edit'); };
+    undoApi.offerUndo('undoPreset', {});
+    const openOne = toasterU.isOpen() && undoApi.isUndoOpen();
+    edit();
+    const closedOne = !toasterU.isOpen() && !undoApi.isUndoOpen();
+    undoApi.offerUndo('undoPreset', {}); undoApi.offerUndo('undoRedesign', {}); // другий тост замінив перший
+    const openTwo = toasterU.isOpen() && undoApi.isUndoOpen();
+    edit();
+    const closedTwo = !toasterU.isOpen() && !undoApi.isUndoOpen();
+    undoApi.offerUndo('undoFitRoom', {});
+    toasterU.show({ message: 'confirm', autoMs: 0, actions: [] }); // тост підтвердження замінив тост «Скасувати»
+    const confirmShown = toasterU.isOpen() && !undoApi.isUndoOpen();
+    edit();
+    ok(openOne && closedOne && openTwo && closedTwo && confirmShown && toasterU.isOpen(), 'вікно скасування: правка закриває тост «Скасувати» і тоді, коли другий тост замінив перший; тост підтвердження правка не чіпає', JSON.stringify({ openOne, closedOne, openTwo, closedTwo, confirmShown }));
+  }
+
   // --- статична перевірка: жодного небезпечного sink-а поза js/html.js ---
   const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[\s;{}(])\/\/.*$/gm, '$1');
   // Повертає список порушень у вихідному тексті (порожній = чисто).
@@ -3032,6 +3060,9 @@ const MODES_ALL = ['start-up', 'low', 'medium', 'high', 'overnight'];
   ok(!/MIX_|\.warnings/.test(readSrc('js/autodesign.js')) && !/MIX_|\.warnings/.test(readSrc('js/room.js')), 'autodesign.js і room.js не залежать від MIX_*/warnings (зсув меж Φ не міняє підбір)');
 
   // (3) Каталізатор: див. блок 99. (4)/(16) Підказки.
+  // Підказка біля слайдера вологості (видна завжди) несе те саме затверджене речення про креозот, що й WET_WOOD: закриває вікна 12-22 % і 19-22 %, де WET_WOOD ще немає.
+  ok(STR.uk.moistureHint.endsWith('Модель не переносить вологість на ризик креозоту: у реальності вологі дрова креозоту додають.') && WARN_TXT.uk.WET_WOOD(30).endsWith('Модель не переносить вологість на ризик креозоту: у реальності вологі дрова креозоту додають.') && STR.en.moistureHint.endsWith('The model does not factor moisture into creosote risk: in reality, wet wood produces more creosote.') && !/[А-Яа-яІіЇїЄєҐґ]/.test(STR.en.moistureHint) && htmlSrc2.includes(STR.uk.moistureHint), 'moistureHint (uk, en): речення про креозот на місці, збігається з WET_WOOD, статична копія в index.html = словник');
+  ok(!/сертифікований проєкт|certified design/i.test(htmlSrc2 + JSON.stringify(TOUR)) && /оцінка, а не проєкт, експертиза чи сертифікація/.test(TOUR.uk[4]) && /not a design, expert review or certification/.test(TOUR.en[4]), 'Тур: крок «Експорт» не вживає двозначного «не сертифікований проєкт» (uk, en)');
   ok(/вся модель/.test(STR.uk.moisture) && /whole model/.test(STR.en.moisture) && /усієї моделі/.test(STR.uk.moistureHint) && /whole-model/.test(STR.en.moistureHint) && /усієї моделі/.test(htmlSrc2), 'слайдер вологості підписаний як параметр усієї моделі (uk/en, index.html)');
   ok(STR.uk.tbRefTempsHint && STR.en.tbRefTempsHint && /data-i18n="tbRefTempsHint"/.test(htmlSrc2) && /не входять/.test(STR.uk.tbRefTempsHint) && /not used/.test(STR.en.tbRefTempsHint), 'температури димоходу/верху/скла позначені як довідкові (не входять у розрахунок і журнал)');
   ok(!/flueTempC|stoveTopTempC|glassTempC/.test(readSrc('js/physics-model.js')) && !/flueTempC|stoveTopTempC|glassTempC/.test(readSrc('js/calibration.js')), 'підказка правдива: фізика й калібрування справді не читають три довідкові температури');
@@ -3156,6 +3187,67 @@ function names0() { return Object.keys(MODEL_PRESETS); }
   const ri = reportSrc.indexOf('`CONNECTOR_LONG` (');
   ok(ri > 0 && /практичну рекомендацію/.test(reportSrc.slice(ri, ri + 500)) && !/норма печі/.test(reportSrc), 'REPORT: CONNECTOR_LONG описано як практичну рекомендацію, а не норму');
   ok(/не посилатися на назви конкретних нормативних документів безпеки монтажу/i.test(readRoot('AGENTS.md')), 'AGENTS.md: загальне правило «без назв конкретних нормативних документів»');
+
+  // (6) WET_WOOD (рішення власника 2026-12-01): фізику не міняємо - T виходу газів із вологістю не падає, а росте, тож
+  // креозотне попередження при вищій вологості слабшає. Попередження про вологі дрова прямо каже, що модель не переносить
+  // вологість на ризик креозоту. Одне формулювання в моделі й WARN_TXT.uk, uk і en, без цифр і назв норм.
+  const wetCfg = (pct) => { const c = designInternals(normalizeConfig(clone(defaultConfig))); c.testBurn.woodMoisturePct = pct; return c; };
+  const hasWet = (pct) => PhysicsModel.evaluate(wetCfg(pct)).warnings.some((w) => w.code === 'WET_WOOD');
+  const wetEval = PhysicsModel.evaluate(wetCfg(30));
+  const wetWarn = wetEval.warnings.find((w) => w.code === 'WET_WOOD');
+  // Поріг закріплено з обох боків: на 22 % ще немає, на 23 % уже є (від цього числа залежать вікна без пояснення в REPORT §10).
+  ok(Boolean(wetWarn) && [8, 15, 22].every((p) => !hasWet(p)) && [23, 30, 35].every((p) => hasWet(p)), 'WET_WOOD: поріг рівно «понад 22 %» (8, 15 і 22 % - ні; 23, 30 і 35 % - так)');
+  const wetUk = WARN_TXT.uk.WET_WOOD(wetEval.metrics[WARN_ARG.WET_WOOD]), wetEn = WARN_TXT.en.WET_WOOD(wetEval.metrics[WARN_ARG.WET_WOOD]);
+  ok(Boolean(wetWarn) && wetWarn.message === wetUk, 'WET_WOOD: повідомлення моделі = WARN_TXT.uk (без дрейфу копій)', JSON.stringify([wetWarn && wetWarn.message, wetUk]));
+  ok(/ККД\. Модель не переносить вологість на ризик креозоту: у реальності вологі дрова креозоту додають\.$/.test(wetUk) && /efficiency\. The model does not factor moisture into creosote risk: in reality, wet wood produces more creosote\.$/.test(wetEn) && !/[А-Яа-яІіЇїЄєҐґ]/.test(wetEn), 'WET_WOOD (uk, en): друге речення «модель не переносить вологість на ризик креозоту; у реальності вологі дрова креозоту додають»; en без кирилиці');
+  ok(wetUk.includes('Вологість 30% знижує температуру допалювання та ККД') && wetEn.includes('Moisture 30% lowers afterburn temperature and efficiency') && !/норм|NFPA|СНиП|ДБН/i.test(wetUk), 'WET_WOOD: перше речення (вплив на ККД і T допалювання) і число вологості на місці, без назв норм');
+  // Межі чесності (REPORT §10): рівно 3 з 50 клітинок (10 моделей × 5 режимів) мають слабше креозотне попередження при 35 %,
+  // ніж при 8 % - це артефакт моделі; у двох із них (ws4/low від 12 %, ws10/low від 19 %) попередження слабшає ще до порогу
+  // WET_WOOD (23 %), тобто речення в WET_WOOD цих вікон не покриває. Числа абзацу REPORT §10 звіряються з моделлю нижче:
+  // якщо фізика зсунеться, абзац застаріє - тест нагадає.
+  {
+    const rankC = { none: 0, warn: 1, danger: 2 };
+    const levelC = (e) => { const w = e.warnings.find((x) => x.code === 'CREOSOTE_RISK'); return w ? w.level : 'none'; };
+    const evalAt = (base, pct) => { const c = clone(base); c.testBurn.woodMoisturePct = pct; return PhysicsModel.evaluate(c); };
+    // Перший відсоток вологості (9...35), при якому креозотне попередження печі base слабше, ніж при 8 % (null - ніколи).
+    const firstWeakerOf = (base) => {
+      const l8 = rankC[levelC(evalAt(base, 8))];
+      for (let pct = 9; pct <= 35; pct++) if (rankC[levelC(evalAt(base, pct))] < l8) return pct;
+      return null;
+    };
+    const weaker = [];
+    for (const n of Object.keys(MODEL_PRESETS)) for (const m of ['start-up', 'low', 'medium', 'high', 'overnight']) {
+      const base = uiCell(n, m).cfg; // піч, яку бачить користувач після «Застосувати» (кеш клітинок із блоків вище)
+      if (rankC[levelC(evalAt(base, 35))] < rankC[levelC(evalAt(base, 8))]) weaker.push(`${n}/${m}`);
+    }
+    ok(JSON.stringify(weaker.sort()) === JSON.stringify(['ws10/low', 'ws3/low', 'ws4/low']), 'REPORT §10: у 3 з 50 клітинок (ws10/low, ws3/low, ws4/low) креозотне попередження при 35 % слабше, ніж при 8 % (артефакт моделі)', JSON.stringify(weaker));
+    const fw = { ws4: firstWeakerOf(uiCell('ws4', 'low').cfg), ws10: firstWeakerOf(uiCell('ws10', 'low').cfg), ws3: firstWeakerOf(uiCell('ws3', 'low').cfg) };
+    ok(fw.ws4 === 12 && fw.ws10 === 19 && fw.ws3 === 34, 'REPORT §10: попередження про креозот слабшає від 12 % (ws4/low), 19 % (ws10/low) і 34 % (ws3/low); поріг WET_WOOD - понад 22 %', JSON.stringify(fw));
+    // Ці пороги - для печі, спроєктованої при вологості за замовчуванням: designInternals підлаштовує геометрію під вологість
+    // на момент проєктування, тож при іншій вологості (8...35 %) вони зсуваються. Висновок про вікна без пояснення лишається.
+    const spread = {};
+    for (const [n, m] of [['ws4', 'low'], ['ws10', 'low'], ['ws3', 'low']]) {
+      const seen = [];
+      for (let pct = 8; pct <= 35; pct++) {
+        const c0 = normalizeConfig(clone(defaultConfig)); c0.testBurn.woodMoisturePct = pct;
+        seen.push(firstWeakerOf(designInternals(applyModePreset(applyModelPreset(c0, n), m))));
+      }
+      spread[n] = [Math.min(...seen), Math.max(...seen)];
+    }
+    ok(JSON.stringify(spread) === JSON.stringify({ ws4: [12, 13], ws10: [17, 19], ws3: [34, 34] }), 'REPORT §10: при вологості проєктування 8-35 % поріг «слабшає» лежить у 12-13 % (ws4/low), 17-19 % (ws10/low) і лише в 34 % (ws3/low)', JSON.stringify(spread));
+    // Сам абзац REPORT §10 цитує ці числа: звіряємо його з моделлю (перенесення рядків не заважає). 23 % - перший відсоток,
+    // при якому є WET_WOOD (поріг закріплено вище: 22 % - ні, 23 % - так).
+    const rep = readRoot('REPORT.md').replace(/\s+/g, ' ');
+    ok(rep.includes(`слабшає вже від ${fw.ws4} % вологості, у ws10/low від ${fw.ws10} % (у ws3/low лише від ${fw.ws3} %), а \`WET_WOOD\` з'являється від 23 %`)
+      && rep.includes(`у вікнах ${fw.ws4}–22 % (ws4/low) і ${fw.ws10}–22 % (ws10/low)`)
+      && rep.includes(`вони зсуваються до ${spread.ws4[0]}–${spread.ws4[1]} % (ws4/low) і ${spread.ws10[0]}–${spread.ws10[1]} % (ws10/low), а в ws3/low лишаються ${spread.ws3[0]} %`),
+    'REPORT §10: числа вікон вологості (слабшає від 12 / 19 / 34 %, WET_WOOD від 23 %, вікна 12–22 і 19–22 %, зсув при іншій вологості проєктування) збігаються з моделлю');
+    // Решта чисел абзацу: кількість клітинок із ослабленим креозотом, поріг «понад N %» і вологість проєктування за замовчуванням
+    // беруться з моделі, а не пишуться вдруге (зсув порога чи типового значення застарить REPORT мовчки). Поріг працює й для дробової вологості.
+    const wetFrom = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25].find((p) => hasWet(p));
+    ok(wetFrom === 23 && hasWet(22.5) && !hasWet(22) && rep.includes(`попередження \`WET_WOOD\` (вологість понад ${wetFrom - 1} %)`) && rep.includes(`а \`WET_WOOD\` з'являється від ${wetFrom} %`), 'REPORT §10: поріг WET_WOOD («понад 22 %») збігається з моделлю, у тому числі для дробової вологості (22,5 %)');
+    ok(rep.includes(`в ${weaker.length} з 50 клітинок серії (${[...weaker].sort().join(', ')})`) && rep.includes(`при вологості за замовчуванням (${defaultConfig.testBurn.woodMoisturePct} %)`), 'REPORT §10: «3 з 50 клітинок серії (ws10/low, ws3/low, ws4/low)» і вологість за замовчуванням 15 % збігаються з моделлю', `${weaker.length}/${defaultConfig.testBurn.woodMoisturePct}`);
+  }
 }
 
 // Фаза 3, кластер S «Загальна інструкція з безпеки». Єдине джерело тексту: SAFETY_TXT у js/i18n.js, а js/safety.js
@@ -3175,6 +3267,8 @@ function names0() { return Object.keys(MODEL_PRESETS); }
     heading: `Загальна інструкція з безпеки`,
     shortLine: `Розрахунок — спрощена модель з оціночними константами: це не проєкт, не експертиза і не сертифікація. Реальні значення відрізняються (вологість дров, тяга, погода, якість виготовлення). Перед будівництвом і монтажем прочитайте «Загальну інструкцію з безпеки».`,
     sharedExtra: `Це конфігурація з чужого посилання, вона не перевірена. Перевірте всі розміри й параметри самі.`,
+    // Додано 2026-12-01 за рішенням власника (застереження після імпорту файлу JSON; те саме, що для чужого посилання).
+    importedExtra: `Це конфігурація з імпортованого файлу, вона не перевірена. Перевірте всі розміри й параметри самі.`,
     statusTitle: `Статус розрахунку`,
     status: `Це спрощена модель з оціночними константами, а не проєкт, експертиза чи сертифікація. Відповідальність за конструкцію, монтаж і експлуатацію лежить на тому, хто будує й користується піччю.`,
     sections: [
@@ -3191,22 +3285,24 @@ function names0() { return Object.keys(MODEL_PRESETS); }
       { title: `Фахівець`, body: `Залучайте його до проєкту, відповідальних зварних вузлів, монтажу димоходу й приймання, особливо в дерев'яному будинку чи при проходці через дах.` },
     ],
   };
-  const APPROVED_DXF_NOTE = 'ESTIMATE ONLY - NOT A CERTIFIED DESIGN. READ THE GENERAL SAFETY INSTRUCTION BEFORE BUILDING.';
+  // Редакцію «NOT A DESIGN, EXPERT REVIEW OR CERTIFICATION» затверджено власником 2026-12-01 (було «NOT A CERTIFIED DESIGN»):
+  // вона дзеркалить український короткий рядок «не проєкт, не експертиза і не сертифікація».
+  const APPROVED_DXF_NOTE = 'ESTIMATE ONLY - NOT A DESIGN, EXPERT REVIEW OR CERTIFICATION. READ THE GENERAL SAFETY INSTRUCTION BEFORE BUILDING.';
   const NUMBERS_ALLOWED = ['101', '112', '20', '85'];
 
   // Усі рядки тексту мовою (заголовок, статус, назви й тіла розділів) - для перевірок чисел, назв норм тощо.
-  const textsOf = (d) => [d.heading, d.shortLine, d.sharedExtra, d.statusTitle, d.status, ...d.sections.flatMap((s) => [s.title, s.body])];
+  const textsOf = (d) => [d.heading, d.shortLine, d.sharedExtra, d.importedExtra, d.statusTitle, d.status, ...d.sections.flatMap((s) => [s.title, s.body])];
   const numbersOf = (strs) => strs.flatMap((s) => s.match(/\d+/g) || []).sort();
 
   // (1) Український текст у коді дослівно дорівнює затвердженому: структура, 11 розділів, заголовки й тіла.
   {
     const uk = SAFETY_TXT.uk;
     const diff = [];
-    for (const k of ['heading', 'shortLine', 'sharedExtra', 'statusTitle', 'status']) if (uk[k] !== APPROVED_UK[k]) diff.push(k);
+    for (const k of ['heading', 'shortLine', 'sharedExtra', 'importedExtra', 'statusTitle', 'status']) if (uk[k] !== APPROVED_UK[k]) diff.push(k);
     if (uk.sections.length !== 11) diff.push(`sections.length=${uk.sections.length}`);
     APPROVED_UK.sections.forEach((s, i) => { for (const k of ['title', 'body']) if (!uk.sections[i] || uk.sections[i][k] !== s[k]) diff.push(`sections[${i}].${k}`); });
-    ok(diff.length === 0, 'SAFETY_TXT.uk дослівно дорівнює тексту, затвердженому власником (heading, shortLine, sharedExtra, statusTitle, status, 11 розділів)', JSON.stringify(diff));
-    ok(JSON.stringify(Object.keys(uk).sort()) === JSON.stringify(Object.keys(APPROVED_UK).sort()) && uk.sections.every((s) => JSON.stringify(Object.keys(s).sort()) === '["body","title"]'), 'SAFETY_TXT.uk: структура без зайвих полів (лише heading, shortLine, sharedExtra, statusTitle, status, sections[{title, body}])');
+    ok(diff.length === 0, 'SAFETY_TXT.uk дослівно дорівнює тексту, затвердженому власником (heading, shortLine, sharedExtra, importedExtra, statusTitle, status, 11 розділів)', JSON.stringify(diff));
+    ok(JSON.stringify(Object.keys(uk).sort()) === JSON.stringify(Object.keys(APPROVED_UK).sort()) && uk.sections.every((s) => JSON.stringify(Object.keys(s).sort()) === '["body","title"]'), 'SAFETY_TXT.uk: структура без зайвих полів (лише heading, shortLine, sharedExtra, importedExtra, statusTitle, status, sections[{title, body}])');
     ok(SAFETY_DXF_NOTE === APPROVED_DXF_NOTE && SF.safetyDxfNote() === APPROVED_DXF_NOTE, 'нотатка DXF дослівно дорівнює затвердженій константі');
     ok(STR.uk.secSafety === 'Монтаж і безпека' && STR.en.secSafety === 'Installation and safety', 'назва блоку «Монтаж і безпека» є в обох словниках');
   }
@@ -3219,7 +3315,7 @@ function names0() { return Object.keys(MODEL_PRESETS); }
     ok(textsOf(uk).every((s) => typeof s === 'string' && s.trim().length > 3) && textsOf(en).every((s) => typeof s === 'string' && s.trim().length > 3), 'SAFETY_TXT: жодного порожнього рядка в uk і en');
     ok(!textsOf(en).some((s) => cyr.test(s)) && !cyr.test(SAFETY_DXF_NOTE) && textsOf(uk).every((s, i) => s !== textsOf(en)[i]), 'англійський текст безпеки без кирилиці й справді перекладений');
     // Вірність англійського тексту: ключові твердження й числа на своїх місцях (а не просто «якийсь текст»).
-    ok(/not a design/i.test(en.shortLine) && /not a certification/i.test(en.shortLine) && /General safety instruction/.test(en.shortLine) && /certification/i.test(en.status) && /someone else's link/.test(en.sharedExtra), 'EN: короткий рядок, статус і додаток чужого посилання передають зміст (не проєкт, не експертиза, не сертифікація; чуже посилання)');
+    ok(/not a design/i.test(en.shortLine) && /not a certification/i.test(en.shortLine) && /General safety instruction/.test(en.shortLine) && /certification/i.test(en.status) && /someone else's link/.test(en.sharedExtra) && /imported file/.test(en.importedExtra) && /not been verified/.test(en.importedExtra) && /Check all dimensions/.test(en.importedExtra), 'EN: короткий рядок, статус і додатки (чуже посилання, імпортований файл) передають зміст (не проєкт, не експертиза, не сертифікація; не перевірено)');
     ok(/85 °C/.test(en.sections[1].body) && /20 °C/.test(en.sections[1].body) && /101/.test(en.sections[9].body) && /112/.test(en.sections[9].body) && /85 °C/.test(uk.sections[1].body) && /20 °C/.test(uk.sections[1].body) && /101/.test(uk.sections[9].body) && /112/.test(uk.sections[9].body), 'числа 85 °C, 20 °C (відступи) і 101, 112 (пожежа в димоході) є в обох мовах на своїх місцях');
     ok(/\bCO\b/.test(en.sections[4].title) && /\bCO\b/.test(uk.sections[4].title) && /fire and building codes/.test(en.sections[1].body) && /пожежними та будівельними нормами/.test(uk.sections[1].body), 'EN/UK: розділ «Повітря і CO» і загальне «чинні пожежні та будівельні норми» у відступах');
   }
@@ -3250,7 +3346,7 @@ function names0() { return Object.keys(MODEL_PRESETS); }
   // (5) Структура і простий текст з js/safety.js.
   {
     const d = SF.safetyData('uk');
-    ok(d.heading === APPROVED_UK.heading && d.shortLine === APPROVED_UK.shortLine && d.sharedExtra === APPROVED_UK.sharedExtra && d.statusTitle === APPROVED_UK.statusTitle && d.status === APPROVED_UK.status
+    ok(d.heading === APPROVED_UK.heading && d.shortLine === APPROVED_UK.shortLine && d.sharedExtra === APPROVED_UK.sharedExtra && d.importedExtra === APPROVED_UK.importedExtra && d.statusTitle === APPROVED_UK.statusTitle && d.status === APPROVED_UK.status
       && d.sections.length === 11 && d.sections.every((s, i) => s.n === i + 1 && s.title === APPROVED_UK.sections[i].title && s.body === APPROVED_UK.sections[i].body), 'safetyData(uk): структура з нумерацією 1..11 і затвердженим текстом');
     ok(SF.safetyData('xx').shortLine === APPROVED_UK.shortLine && SF.safetyData().heading === APPROVED_UK.heading && SF.safetyShortLine('en') === SAFETY_TXT.en.shortLine, 'safetyData/safetyShortLine: невідома мова -> українська, en віддає англійський текст');
     const plain = SF.safetyPlainText('uk');
@@ -3263,7 +3359,7 @@ function names0() { return Object.keys(MODEL_PRESETS); }
       const d = SAFETY_TXT[lang];
       const ui = SF.safetyHtml(lang), pr = SF.safetyPrintHtml(lang);
       const uiS = String(ui), prS = String(pr);
-      const hasAll = (s) => textsOf(d).filter((x) => ![d.shortLine, d.sharedExtra].includes(x)).every((x) => s.includes(esc(x)));
+      const hasAll = (s) => textsOf(d).filter((x) => ![d.shortLine, d.sharedExtra, d.importedExtra].includes(x)).every((x) => s.includes(esc(x)));
       ok(isSafeHtml(ui) && isSafeHtml(pr) && hasAll(uiS) && hasAll(prS), `${lang}: безпечний HTML екрана й друку містить заголовок, статус і всі 11 розділів (екрановані)`);
       ok((uiS.match(/<li>/g) || []).length === 11 && (prS.match(/<li>/g) || []).length === 11 && /<ol class="safety-list">/.test(uiS) && uiS.startsWith('<h2 class="safety-h">') && prS.includes('<h2 class="safety-h">'), `${lang}: 11 пунктів нумерованого списку; заголовок h2 (над ним лише h1) і на екрані, і у звіті`);
       ok(prS.startsWith('<section class="safety-print" style="page-break-before:always;break-before:page">') && prS.endsWith('</section>') && !uiS.includes('page-break'), `${lang}: друк - окрема сторінка (розрив сторінки в самому елементі), екранний блок без розриву`);
@@ -3423,21 +3519,169 @@ function names0() { return Object.keys(MODEL_PRESETS); }
     ok(!opened.notices.includes(SF.SAFETY_SHARED_NOTICE_KEY) && opened.notices.length === 0, 'повідомлення про чуже посилання НЕ додається в bootState().notices (валідне посилання лишається без шуму)');
     ok(SF.safetyNoticeText(SF.SAFETY_SHARED_NOTICE_KEY, 'en') === SF.sharedNoticeText('en') && SF.safetyNoticeText(SF.SAFETY_SHARED_NOTICE_KEY, 'uk') !== SF.safetyNoticeText(SF.SAFETY_SHARED_NOTICE_KEY, 'en') && SF.safetyNoticeText('bootCorrupt', 'uk') === null && SF.safetyNoticeText('shareOpened', 'en') === null, 'safetyNoticeText: текст за ключем безпеки (мовою отримувача), для решти ключів null (їх перекладає STR)');
     ok(!Object.hasOwn(STR.uk, SF.SAFETY_SHARED_NOTICE_KEY) && !Object.hasOwn(STR.en, SF.SAFETY_SHARED_NOTICE_KEY), 'складений текст не дублюється в STR: ключа safetyShared у словниках немає');
+    // Конфіг із файлу JSON: те саме застереження (короткий рядок + додаток про імпортований файл), окремий ключ.
+    ok(SF.SAFETY_IMPORT_NOTICE_KEY === 'safetyImported' && SF.SAFETY_IMPORT_NOTICE_KEY !== SF.SAFETY_SHARED_NOTICE_KEY, 'ключ повідомлення про імпортований файл: safetyImported (окремий від чужого посилання)');
+    for (const lang of ['uk', 'en']) {
+      const d = SAFETY_TXT[lang];
+      ok(SF.importedNoticeText(lang) === `${d.shortLine} ${d.importedExtra}` && SF.safetyNoticeText(SF.SAFETY_IMPORT_NOTICE_KEY, lang) === SF.importedNoticeText(lang) && SF.importedNoticeText(lang) !== SF.sharedNoticeText(lang), `імпорт файлу (${lang}): повідомлення = короткий рядок + додаток про імпортований файл, не збігається з текстом чужого посилання`);
+    }
+    ok(SF.importedNoticeText('xx') === SF.importedNoticeText('uk') && SF.importedNoticeText() === SF.importedNoticeText('uk') && SF.importedNoticeText('uk').startsWith(SAFETY_TXT.uk.shortLine) && /імпортованого файлу/.test(SF.importedNoticeText('uk')) && !/посиланн/.test(SAFETY_TXT.uk.importedExtra), 'повідомлення про імпорт: невідома мова -> українська; текст без слова «посилання» (це не лінк)');
+    ok(!Object.hasOwn(STR.uk, SF.SAFETY_IMPORT_NOTICE_KEY) && !Object.hasOwn(STR.en, SF.SAFETY_IMPORT_NOTICE_KEY), 'складений текст не дублюється в STR: ключа safetyImported у словниках немає');
   }
 
   // (11) Проводка: index.html, app.js, bom.js, CSS - без жодного дубля тексту безпеки.
   {
     const htmlSrc = readRoot('index.html').replace(/\r\n/g, '\n'), appSrc = readRoot('js/app.js'), bomSrc = readRoot('js/bom.js'), cssSrc = readRoot('css/styles.css');
-    // index.html: рядок завжди видимий під KPI (не в згортуваному блоці й без тексту), блок - згорнутий за замовчуванням.
+    // index.html: рядок завжди видимий (за рішенням власника 2026-12-01: ПОЗА згортуваним «Розрахунком», одразу під ним і над
+    // блоком «Монтаж і безпека»; не ховається, коли розділ згорнуто), без вшитого тексту; блок - згорнутий за замовчуванням.
     const iPhys = htmlSrc.indexOf('id="physics"'), iKpi = htmlSrc.indexOf('<div class="kpi">');
-    const iShort = htmlSrc.indexOf('id="safetyShort"'), iDisc = htmlSrc.indexOf('data-i18n="transitionDisclaimer"');
-    ok(iPhys > 0 && iKpi > iPhys && iShort > iKpi && iShort < iDisc && /<\/div>\n    <div class="safety-short" id="safetyShort" role="note"><\/div>\n    <div class="hint disclaimer"/.test(htmlSrc) && !/<details/.test(htmlSrc.slice(iPhys, iShort)), 'index.html: короткий рядок стоїть одразу під блоком KPI, не всередині згортуваного елемента і без вшитого тексту');
+    const iShort = htmlSrc.indexOf('id="safetyShort"'), iBlock = htmlSrc.indexOf('id="safetyBlock"');
+    const before = htmlSrc.slice(0, iShort);
+    ok(iPhys > 0 && iKpi > iPhys && iShort > iKpi && iShort < iBlock && /<ul id="warnings"><\/ul>\n  <\/div><\/details>\n\n  <div class="safety-short" id="safetyShort" role="note"><\/div>\n\n  <details id="safetyBlock">/.test(htmlSrc)
+      && (before.match(/<details\b/g) || []).length === (before.match(/<\/details>/g) || []).length, 'index.html: короткий рядок стоїть одразу під розділом «Розрахунок», поза будь-яким згортуваним елементом (видно й при згорнутому розділі), перед блоком «Монтаж і безпека», без вшитого тексту');
+    ok(htmlSrc.indexOf('id="safetyShort"') === htmlSrc.lastIndexOf('id="safetyShort"') && iShort > htmlSrc.indexOf('id="warnings"') && htmlSrc.indexOf('data-i18n="calcNote"') < htmlSrc.indexOf('id="warnings"'), 'index.html: короткий рядок один, після списку попереджень розділу; calcNote лишається поруч із KPI всередині розділу');
     ok(/<details id="safetyBlock"><summary data-i18n="secSafety">Монтаж і безпека<\/summary><div class="body" id="safetyFull"><\/div><\/details>/.test(htmlSrc) && !/<details id="safetyBlock"[^>]*\bopen\b/.test(htmlSrc) && htmlSrc.indexOf('id="safetyBlock"') > htmlSrc.indexOf('data-i18n="secPhys"') && htmlSrc.indexOf('id="safetyBlock"') < htmlSrc.indexOf('data-i18n="secValidation"'), 'index.html: блок «Монтаж і безпека» - details/summary, за замовчуванням згорнутий, одразу після блоку фізики');
     // app.js: рендер при старті й при зміні мови (applyI18n першим кроком), друк, повідомлення.
     ok(/function renderSafety\(\) \{[\s\S]*?safetyShortLine\(lang\)[\s\S]*?setHtml\(full, safetyHtml\(lang\)\)[\s\S]*?\}/.test(appSrc) && /function applyI18n\(\) \{[\s\S]{0,400}?safe\(renderSafety, 'safety'\);[\s\S]{0,200}?querySelectorAll\('\[data-i18n\]'\)/.test(appSrc) && /\.textContent = safetyShortLine\(lang\)/.test(appSrc), 'app.js: renderSafety (текст короткого рядка - textContent, блок - setHtml) викликається з applyI18n першим кроком, тож мова перемикає обидва');
     ok(/\$\{new Date\(\)\.toLocaleString\(\)\}<\/p>\$\{safetyShortPrintHtml\(lang\)\}\$\{img\}\$\{printVerdictBlock\(\)\}<table>/.test(appSrc) && /<\/p>\$\{safetyPrintHtml\(lang\)\}\$\{printJs\}<\/body>/.test(appSrc) && /\.safety-print li\{[^}]*break-inside:avoid/.test(appSrc), 'app.js: друк - короткий рядок угорі звіту (під датою, перед знімком і показниками), повна інструкція окремою сторінкою перед скриптом друку');
     ok(/const noticeText = \(key\) => safetyNoticeText\(key, lang\) \?\? t\(key\);/.test(appSrc) && /text\.textContent = noticeText\(key\)/.test(appSrc) && /querySelector\('span'\)\.textContent = noticeText\(el\.dataset\.notice\)/.test(appSrc) && /kind === 'warn' \? ' warn'/.test(appSrc), 'app.js: тексти повідомлень (і переклад на льоту) беруть safetyNoticeText, є вигляд warn');
     ok(/const n = sharedNotice\(boot, lang\); if \(n\) showNotice\(n\.key, n\.kind\);/.test(appSrc) && appSrc.indexOf('sharedNotice(boot, lang)') > appSrc.indexOf('for (const key of boot.notices)'), 'app.js: застереження про чуже посилання показується після завантаження конфігу з посилання (sharedNotice із boot)');
+    // Імпорт файлу JSON: те саме закривне застереження ПІСЛЯ успішного імпорту (не при відхиленому файлі) і до тосту «Скасувати»;
+    // «Скасувати» знімає його лише тоді, коли воно з'явилось саме від цього імпорту.
+    const importHandler = (() => { const a = appSrc.indexOf("getElementById('fileJson').addEventListener('change'"), b = appSrc.indexOf("getElementById('shareConfig')", a); return a >= 0 && b > a ? appSrc.slice(a, b) : ''; })().replace(/\r\n/g, '\n');
+    const iApply = importHandler.indexOf('applyImported(config, r.patch)'), iShow = importHandler.indexOf('showNotice(SAFETY_IMPORT_NOTICE_KEY'), iUndo = importHandler.indexOf("offerUndo('undoImport', snap)"), iReject = importHandler.indexOf('if (!r.ok) { reject(r.reason); return; }');
+    ok(importHandler.length > 200 && iReject > 0 && iApply > iReject && iShow > iApply && iUndo > iShow && /showNotice\(SAFETY_IMPORT_NOTICE_KEY, 'warn'\)/.test(importHandler) && /if \(!hadImportNotice\) snap\.dropNotice = SAFETY_IMPORT_NOTICE_KEY;/.test(importHandler) && /const hadImportNotice = !!document\.querySelector\(`#notices \.notice\[data-notice="\$\{SAFETY_IMPORT_NOTICE_KEY\}"\]`\);/.test(importHandler)
+      && /SAFETY_IMPORT_NOTICE_KEY \} from '\.\/safety\.js'/.test(appSrc), 'app.js: після успішного імпорту файлу показується застереження safetyImported (warn); «Скасувати» знімає його, лише якщо воно з\'явилось від цього імпорту; відхилений файл його не дає');
+    // Порядок і форма чотирьох операторів (самих підрядків замало: їх можна зберегти, зламавши поведінку). hadImportNotice читаємо
+    // ДО showNotice (інакше воно завжди true, dropNotice не ставиться, і «Скасувати» лишає чуже «це з файлу» для печі не з файлу);
+    // showNotice - окремий безумовний оператор (не `if (...) showNotice(...)`, інакше повідомлення з'являється лише інколи);
+    // dropNotice - після showNotice й до тосту; усі чотири - в одному блоці (однаковий відступ), без вкладення в умову.
+    const stmtAt = (needle) => { const i = importHandler.indexOf(needle); return { i, indent: i < 0 ? null : importHandler.slice(importHandler.lastIndexOf('\n', i) + 1, i) }; };
+    const sHad = stmtAt('const hadImportNotice'), sShow = stmtAt("showNotice(SAFETY_IMPORT_NOTICE_KEY, 'warn');"), sDrop = stmtAt('if (!hadImportNotice) snap.dropNotice = SAFETY_IMPORT_NOTICE_KEY;'), sUndo = stmtAt("offerUndo('undoImport', snap);");
+    ok(sHad.i > iApply && sHad.i < sShow.i && sShow.i < sDrop.i && sDrop.i < sUndo.i && /^[ \t]+$/.test(sHad.indent || '') && [sShow, sDrop, sUndo].every((s) => s.indent === sHad.indent),
+      'app.js (імпорт файлу): hadImportNotice читається ДО showNotice; showNotice - безумовний оператор у тому ж блоці, що й hadImportNotice, dropNotice і offerUndo; dropNotice після showNotice й до тосту');
+    // Зміна мови перекладає й відкриті повідомлення (чуже посилання, файл JSON): applyI18n має викликати retranslateNotices.
+    const applyI18nBody = (() => { const a = appSrc.indexOf('function applyI18n() {'), b = appSrc.indexOf('function syncDoorBtn', a); return a >= 0 && b > a ? appSrc.slice(a, b) : ''; })();
+    ok(applyI18nBody.length > 300 && /\bretranslateNotices\(\);/.test(applyI18nBody), 'app.js: applyI18n викликає retranslateNotices (зміна мови перекладає відкриті повідомлення про чуже посилання й файл JSON)');
+    // ПОВЕДІНКА справжнього коду app.js (не лише текст): повідомлення (showNotice/retranslateNotices), «Скасувати»
+    // (restoreSnapshot/offerUndo) і обробник імпорту файлу виконуються дослівно з app.js на фейковому DOM і справжніх safety.js/toast.js.
+    {
+      const { createToaster: mkToaster } = await import('../js/toast.js');
+      const src = appSrc.replace(/\r\n/g, '\n');
+      const cut = (from, to) => { const a = src.indexOf(from), b = src.indexOf(to, a + 1); return a >= 0 && b > a ? src.slice(a, b) : ''; };
+      const noticeCode = cut('const noticeText =', '// ---------- сцена ----------');
+      const undoCode = cut('const UNDO_MS =', '// Крок підтвердження');
+      const restoreCode = cut('function restoreSnapshot(snap) {', '// «Скасувати» повертає знімок');
+      const importCode = cut("document.getElementById('fileJson').addEventListener('change'", "document.getElementById('shareConfig')");
+      ok(noticeCode.length > 500 && undoCode.includes('function takeSnapshot') && restoreCode.includes('toaster.show') && importCode.length > 800, 'app.js: блоки повідомлень, скасування й імпорту файлу знайдено для виконання');
+      // Мінімальний DOM: лише те, що чіпає цей код.
+      const mkN = (tag) => {
+        const n = { tag, children: [], parent: null, className: '', dataset: {}, textContent: '', title: '', attrs: {}, listeners: {}, type: '', files: null, value: '' };
+        n.append = (...cs) => { for (const c of cs) { c.parent = n; n.children.push(c); } };
+        n.appendChild = (c) => { n.append(c); return c; };
+        n.remove = () => { if (n.parent) n.parent.children = n.parent.children.filter((x) => x !== n); n.parent = null; };
+        n.setAttribute = (k, v) => { n.attrs[k] = v; };
+        n.addEventListener = (e, f) => { n.listeners[e] = f; };
+        n.focus = () => {};
+        n.classList = { contains: (c) => n.className.split(' ').includes(c) };
+        n.querySelector = (sel) => n.children.find((c) => c.tag === sel) || null;
+        return n;
+      };
+      const mkHarness = () => {
+        const boxes = { notices: mkN('div'), toasts: mkN('div'), fileJson: mkN('input') };
+        const doc = {
+          createElement: mkN, activeElement: null,
+          getElementById: (id) => boxes[id] || (boxes[id] = mkN('div')),
+          querySelectorAll: (sel) => (sel === '#notices .notice' ? [...boxes.notices.children] : []),
+          querySelector: (sel) => { const m = /^#notices \.notice\[data-notice="(.+)"\]$/.exec(sel); return m ? boxes.notices.children.find((c) => c.dataset.notice === m[1]) || null : null; },
+        };
+        const timers = []; const log = [];
+        const toasterReal = (root) => mkToaster(root, { doc, setT: (f, ms) => { timers.push(ms); return timers.length; }, clearT: () => {} });
+        const state = { lang: 'uk', parse: () => ({ ok: true, patch: {}, droppedCalibration: false }), applyThrows: false };
+        const params = ['document', 'safetyNoticeText', 'SAFETY_IMPORT_NOTICE_KEY', 'createToaster', 'getLang', 'log', 'state', 'LIMITS', 'console'];
+        const body = `
+          const lang0 = () => getLang();
+          const t = (k) => k + ':' + lang;
+          const safe = (f) => { f(); };
+          let config = { id: 'cur' }, explodeTarget = 0, explodeCur = 0, lang = getLang();
+          const camera = { position: { toArray: () => [1, 2, 3], fromArray: (a) => log.push('cam:' + a.join()) } };
+          const TEST_LOG_KEY = 'k'; const localStorage = { getItem: () => 'JRN' }; const cache = { clear: () => log.push('cache') };
+          const setRawJournal = (j) => log.push('journal:' + j); const saveConfig = (c) => log.push('save:' + c.id);
+          const syncUI = () => {}, rebuildStove = () => {}, renderPhysics = () => {}, applyViewMode = () => {}, syncCamera = () => {}, syncDoorBtn = () => {}, syncExplodeBtn = () => {};
+          const parseConfigText = (...a) => state.parse(...a);
+          const designInternals = (c) => c; const applyImported = (c, p) => { if (state.applyThrows) throw new Error('boom'); return { id: 'imported' }; };
+          const setLang = (l) => { lang = l; };
+          ${noticeCode}
+          ${undoCode}
+          ${restoreCode}
+          ${importCode}
+          return { setLang, showNotice, retranslateNotices, offerUndo, restoreSnapshot, takeSnapshot, isUndoOpen: () => undoOpen, getConfig: () => config };`;
+        const api = new Function(...params, body)(doc, SF.safetyNoticeText, SF.SAFETY_IMPORT_NOTICE_KEY, toasterReal, () => state.lang, log, state, { maxBytes: 1e6 }, { error: () => {} });
+        const toastsEl = boxes.toasts;
+        const importFile = async () => { await boxes.fileJson.listeners.change({ target: { files: [{ size: 10, text: async () => '{}' }], value: 'x' } }); };
+        const notices = () => boxes.notices.children.map((c) => ({ key: c.dataset.notice, cls: c.className, text: c.children[0].textContent, title: c.children[1].title, aria: c.children[1].attrs['aria-label'] }));
+        const keys = () => notices().map((n) => n.key).join();
+        const undoBtn = () => { const toast = toastsEl.children[toastsEl.children.length - 1]; return toast.children[1]; };
+        return { api, boxes, notices, keys, state, log, timers, importFile, undoBtn, toastsEl, doc };
+      };
+      const D = SF.SAFETY_IMPORT_NOTICE_KEY, SH = SF.SAFETY_SHARED_NOTICE_KEY;
+      // 1. showNotice: без дублів, вигляд (warn/error/info), крапка кнопки; безпековий текст береться з safety.js, решта - з t().
+      {
+        const h = mkHarness();
+        h.api.showNotice(D, 'warn'); h.api.showNotice(D, 'warn'); h.api.showNotice(SH, 'warn'); h.api.showNotice('importErr_parse', 'error'); h.api.showNotice('calibrationIgnoredFile');
+        const n = h.notices();
+        ok(n.map((x) => x.key).join() === `${D},${SH},importErr_parse,calibrationIgnoredFile` && n[0].cls === 'notice warn' && n[1].cls === 'notice warn' && n[2].cls === 'notice error' && n[3].cls === 'notice'
+          && n[0].text === SF.importedNoticeText('uk') && n[1].text === SF.sharedNoticeText('uk') && n[3].text === 'calibrationIgnoredFile:uk', 'showNotice (виконано): без дублів, вигляд warn/error/info, текст безпеки з safety.js, інше з t()', JSON.stringify(n));
+        // Зміна мови перекладає ВСІ відкриті повідомлення (обидва ключі безпеки, помилки), кнопки × теж.
+        h.api.setLang('en'); h.api.retranslateNotices();
+        const e = h.notices();
+        ok(e[0].text === SF.importedNoticeText('en') && e[1].text === SF.sharedNoticeText('en') && e[2].text === 'importErr_parse:en' && e[3].text === 'calibrationIgnoredFile:en'
+          && e.every((x) => x.title === 'noticeClose:en' && x.aria === 'noticeClose:en') && e[0].text !== n[0].text && e[1].text !== n[1].text, 'retranslateNotices (виконано): усі відкриті повідомлення (обидва безпекові й інші) і кнопки × перекладені', JSON.stringify(e));
+        h.boxes.notices.children[0].children[1].listeners.click();
+        ok(h.keys() === `${SH},importErr_parse,calibrationIgnoredFile`, 'кнопка × знімає лише своє повідомлення');
+      }
+      // 2. Імпорт файлу (обробник із app.js): успіх -> одне warn-повідомлення; відхилення й збій -> без нього; «Скасувати» знімає лише своє.
+      {
+        const h = mkHarness();
+        h.boxes.notices.children.length = 0;
+        h.state.parse = () => ({ ok: false, reason: 'parse' }); await h.importFile();
+        ok(h.keys() === 'importErr_parse' && !h.api.isUndoOpen(), 'імпорт (виконано): відхилений файл дає лише помилку, без застереження й без «Скасувати»');
+        h.boxes.notices.children.length = 0;
+        h.state.parse = () => ({ ok: true, patch: {}, droppedCalibration: false }); h.state.applyThrows = true; await h.importFile();
+        ok(h.keys() === 'importErr_notStove' && h.api.getConfig().id === 'cur' && !h.api.isUndoOpen(), 'імпорт (виконано): збій застосування -> лише помилка, піч повернуто, застереження немає');
+        h.boxes.notices.children.length = 0; h.state.applyThrows = false;
+        h.api.showNotice(SH, 'warn');
+        await h.importFile();
+        ok(h.keys() === `${SH},${D}` && h.notices()[1].cls === 'notice warn' && h.notices()[1].text === SF.importedNoticeText('uk') && h.api.getConfig().id === 'imported' && h.api.isUndoOpen(), 'імпорт (виконано): успіх додає рівно одне warn-повідомлення safetyImported (чуже посилання лишається) і відкриває «Скасувати»', h.keys());
+        h.log.length = 0; // журнал викликів чистий: перевіряємо саме «Скасувати», а не збій застосування вище
+        h.undoBtn().listeners.click();
+        ok(h.keys() === SH && h.api.getConfig().id === 'cur' && h.log.includes('journal:JRN') && h.log.includes('save:cur') && h.log.includes('cache') && h.log.includes('cam:1,2,3'), '«Скасувати» після імпорту: знімає лише safetyImported (чуже посилання лишається) і справді відновлює піч, журнал і камеру', h.keys() + h.log.join());
+        ok(!h.api.isUndoOpen() && h.toastsEl.children.length > 0, 'після «Скасувати» вікно скасування закрито, показано підтвердження «відновлено»');
+        // Повторний імпорт, коли застереження про файл уже на екрані: без дубля, і «Скасувати» його НЕ знімає.
+        h.boxes.notices.children.length = 0; h.api.showNotice(D, 'warn');
+        await h.importFile();
+        ok(h.keys() === D, 'імпорт (виконано): повторний імпорт не дублює застереження');
+        h.undoBtn().listeners.click();
+        ok(h.keys() === D, '«Скасувати» повторного імпорту лишає застереження від попереднього');
+        // Відкинуте калібрування додає ще одне повідомлення, а застереження про файл усе одно показується.
+        h.boxes.notices.children.length = 0; h.state.parse = () => ({ ok: true, patch: {}, droppedCalibration: true }); await h.importFile();
+        ok(h.keys() === `calibrationIgnoredFile,${D}`, 'імпорт (виконано): відкинуте калібрування й застереження показуються разом (калібрування першим)');
+      }
+      // 3. Вікно скасування: тост живе UNDO_MS, дії «Скасувати» + додаткові, правка закриває тост і з додатковими діями,
+      // «Скасувати» справді відновлює знімок, прапорець скидається після відновлення.
+      {
+        const h = mkHarness(); h.boxes.notices.children.length = 0;
+        const snap = h.api.takeSnapshot();
+        let extra = 0;
+        h.api.offerUndo('undoPreset', snap, [{ label: 'extra', onClick: () => { extra++; } }]);
+        ok(h.timers.length === 1 && h.timers[0] === 9000 && h.toastsEl.children[0].children.length === 3 && h.toastsEl.children[0].children[1].className.includes('primary') && h.api.isUndoOpen(), 'offerUndo (виконано): тост на 9000 мс, «Скасувати» - головна кнопка, додаткова дія додана, вікно відкрите');
+        h.toastsEl.children[0].children[2].listeners.click();
+        ok(extra === 1 && !h.api.isUndoOpen(), 'додаткова дія тосту скасування виконується і закриває вікно');
+        h.api.offerUndo('undoPreset', snap, [{ label: 'extra' }]);
+        h.api.offerUndo('undoPreset', snap, [{ label: 'extra' }]); // другий тост замінив перший, є додаткові дії
+        ok(h.api.isUndoOpen(), 'вікно скасування відкрите й для тосту з додатковими діями (заміна тосту)');
+      }
+    }
     ok(/safetyShortLines\(lang\)/.test(bomSrc) && /safetyDxfNote\(\)/.test(bomSrc) && /'8', layer/.test(bomSrc) && /\['999', note,/.test(bomSrc), 'bom.js: SVG бере короткий рядок, DXF - нотатку з js/safety.js (999-коментар і шар NOTE)');
     ok(/\.safety-short\{/.test(cssSrc) && /#safetyFull\{[^}]*overflow-wrap:anywhere/.test(cssSrc) && /#notices \.notice\.warn\{/.test(cssSrc) && /#notices \.notice\{max-height:40vh;overflow-y:auto\}/.test(cssSrc), 'CSS: стилі короткого рядка, блоку, попереджувального повідомлення й обмеження висоти (телефон)');
     // Єдине джерело: жоден фрагмент тексту безпеки (≥ 40 символів) не повторений поза i18n.js - у js, HTML, CSS і документах.
@@ -3454,7 +3698,7 @@ function names0() { return Object.keys(MODEL_PRESETS); }
     const csvs = ['uk', 'en'].map((l) => bomToCsv(buildBOM(cfgS, null, l), l));
     const sliceOf = (from, to) => { const a = appSrc.indexOf(from), b = appSrc.indexOf(to, a + 1); return a >= 0 && b > a ? appSrc.slice(a, b) : ''; };
     const jsonHandler = sliceOf("getElementById('saveJson')", "getElementById('loadJson')"), logCsv = sliceOf('function exportTestLogCsv', 'function syncModelOptions'), bomCsv = sliceOf('function exportBomCsv', 'function exportDrawingSvg');
-    ok(csvs.every((c, i) => !c.includes(SAFETY_TXT[['uk', 'en'][i]].shortLine.slice(0, 40)) && !c.includes(SAFETY_TXT[['uk', 'en'][i]].sharedExtra.slice(0, 30))) && [jsonHandler, logCsv, bomCsv].every((s) => s.length > 100 && !/safety/i.test(s)), 'CSV (BOM, журнал) і JSON-експорт без тексту безпеки й без звернень до safety.js (рішення власника: не чіпати)');
+    ok(csvs.every((c, i) => !c.includes(SAFETY_TXT[['uk', 'en'][i]].shortLine.slice(0, 40)) && !c.includes(SAFETY_TXT[['uk', 'en'][i]].sharedExtra.slice(0, 30)) && !c.includes(SAFETY_TXT[['uk', 'en'][i]].importedExtra.slice(0, 30))) && [jsonHandler, logCsv, bomCsv].every((s) => s.length > 100 && !/safety/i.test(s)), 'CSV (BOM, журнал) і JSON-експорт без тексту безпеки й без звернень до safety.js (рішення власника: не чіпати)');
   }
 
   // (12) Документи.
@@ -3465,6 +3709,12 @@ function names0() { return Object.keys(MODEL_PRESETS); }
     const r10 = report.indexOf('## 10. ');
     ok(r10 > 0 && /Фаза 3/.test(report.slice(r10, r10 + 120)) && /Монтаж і безпека/.test(report.slice(r10)) && /DXF/.test(report.slice(r10)) && /CSV/.test(report.slice(r10)), 'REPORT: розділ «Фаза 3» описує блок безпеки й де він показується (з тим, що не зроблено)');
     ok(/\|\s*3\. Безпека монтажу й чесність моделі \(\*\*виконано[^)]*\)/.test(roadmap) && /Правдивість UI \(\*\*виконано/.test(roadmap), 'ROADMAP: статус фази 3 позначено за зразком фази 2 (рядки історичні, змінено лише позначку)');
+    // Правки фази 3б (2026-12-01): документи називають те саме, що код і розмітка (звіряємо лише те, що можна перевірити).
+    const flat = (s) => s.replace(/\s+/g, ' ');
+    const readmeF = flat(readme), reportF = flat(report), indexHtml = readRoot('index.html');
+    ok(/в повідомленні при відкритті чужого посилання чи завантаженні файлу JSON/.test(readmeF) && /лише при вологості понад 22 %/.test(readmeF), 'README: короткий рядок названо й у повідомленні про завантажений файл JSON; попередження про вологі дрова - лише при вологості понад 22 % (поріг закріплено тестом WET_WOOD)');
+    ok(/id="loadJson"[^>]*>JSON ⤒</.test(indexHtml) && reportF.includes('кнопка «JSON ⤒»') && !/кнопка «Завантажити»/.test(reportF + readmeF), 'REPORT називає кнопку імпорту так, як вона підписана в index.html («JSON ⤒»), а не вигаданим підписом');
+    ok(!/короткий рядок[^.|]{0,100}під KPI/.test(reportF) && /\| Екран, під розділом «Розрахунок» \| короткий рядок/.test(reportF), 'REPORT: короткий рядок безпеки стоїть під розділом «Розрахунок», а не «під KPI» (рядок #safetyShort лежить поза його <details>)');
   }
 }
 
@@ -3610,7 +3860,7 @@ function names0() { return Object.keys(MODEL_PRESETS); }
   ok(LANGS.every((l) => STR[l].calcNote === sentence(PHRASE[l]) && !/\d/.test(STR[l].calcNote)) && !cyrL.test(STR.en.calcNote), 'calcNote (uk, en): фраза власника «розрахункове значення, у реальності коливається (вологість дров, тяга, погода)», без цифр');
   // Біля ККД: підказка - у блоці KPI одразу після карток (ККД - перша), поза згортуваним елементом; у підписах ККД є «(розрахунок)».
   {
-    const kpi = (htmlL.match(/<div class="kpi">([\s\S]*?)\n    <\/div>\n    <div class="safety-short"/) || [])[1] || '';
+    const kpi = (htmlL.match(/<div class="kpi">([\s\S]*?)\n    <\/div>\n    <div class="hint disclaimer"/) || [])[1] || '';
     ok(kpi.indexOf('id="m-eff"') > 0 && (kpi.match(/class="card"/g) || []).length === 4 && kpi.indexOf('class="card"') < kpi.indexOf('id="m-eff"') && kpi.lastIndexOf('class="card"') < kpi.indexOf('data-i18n="calcNote"') && !/<details/.test(kpi),
       'біля ККД: підказка calcNote стоїть у блоці KPI одразу після карток (ККД - перша картка), не всередині згортуваного елемента');
     ok(['kEff', 'metricEfficiency', 'thermalEff'].every((k) => /\(розрахунок\)/.test(STR.uk[k]) && /\(calculated\)/.test(STR.en[k])) && /ККД/.test(STR.uk.kEff) && /efficiency/i.test(STR.en.kEff), 'підписи ККД (KPI і «Габарити», порівняння й друк, рядок «допалювання → корисний»): «(розрахунок)» / «(calculated)»');

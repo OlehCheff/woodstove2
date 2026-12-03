@@ -17,7 +17,7 @@ import { STR, TB_TXT, WARN_TXT, WARN_ARG, VALIDATION_TXT, OUTLET_TXT, TOUR, getL
 import { html, raw, setHtml, writeHtml } from './html.js';
 import { JOURNAL_KEY, JOURNAL_MAX, parseJournal, appendEntry, csvField, csvDate } from './journal.js';
 import { createToaster } from './toast.js';
-import { safetyShortLine, safetyHtml, safetyPrintHtml, safetyShortPrintHtml, safetyNoticeText, sharedNotice } from './safety.js';
+import { safetyShortLine, safetyHtml, safetyPrintHtml, safetyShortPrintHtml, safetyNoticeText, sharedNotice, SAFETY_IMPORT_NOTICE_KEY } from './safety.js';
 import { MODEL_TEMPS, USER_TEMPS } from './temperatures.js';
 
 let lang = getLang();
@@ -540,12 +540,14 @@ function restoreSnapshot(snap) {
 // нової дії) закриває вікно скасування: що видно на екрані, те й можна повернути.
 let undoOpen = false;
 function offerUndo(msgKey, snap, extraActions = []) {
-  undoOpen = true;
   toaster.show({
     message: () => t(msgKey), autoMs: UNDO_MS,
     onClose: () => { undoOpen = false; },
     actions: [{ label: () => t('undoBtn'), primary: true, onClick: () => restoreSnapshot(snap) }, ...extraActions],
   });
+  // Прапорець - ПІСЛЯ show(): show() першим кроком закриває попередній тост, а його onClose скидає undoOpen. Виставлений
+  // раніше, прапорець губився б, коли другий тост «Скасувати» замінює перший, і правка вже не закривала б вікно скасування.
+  undoOpen = true;
 }
 // Крок підтвердження: тост без таймера з двома кнопками. Фокус - на безпечній «Ні».
 function confirmThen(msgKey, yesKey, action) {
@@ -961,8 +963,9 @@ function warnText(code, fallback, m) {
   }
   return entry || fallback;
 }
-// Безпека (js/safety.js): короткий рядок під KPI (завжди видимий) і повна інструкція в згорнутому блоці «Монтаж і
-// безпека». Обидва - мовою інтерфейсу. Тексту немає ні в index.html, ні тут: лише в SAFETY_TXT (i18n.js).
+// Безпека (js/safety.js): короткий рядок одразу під розділом «Розрахунок» (поза його <details>, тож видимий завжди,
+// навіть коли розділ згорнуто) і повна інструкція в згорнутому блоці «Монтаж і безпека». Обидва - мовою інтерфейсу.
+// Тексту немає ні в index.html, ні тут: лише в SAFETY_TXT (i18n.js).
 function renderSafety() {
   const short = document.getElementById('safetyShort');
   if (short) short.textContent = safetyShortLine(lang);
@@ -1229,6 +1232,14 @@ function bindUI() {
       config = designInternals(applyImported(config, r.patch), { keepBaffle: true });
       saveConfig(config); cache.clear(); syncUI(); rebuildStove(); renderPhysics(); applyViewMode();
       if (r.droppedCalibration) showNotice('calibrationIgnoredFile');
+      // Конфіг із чужого файлу так само не перевірений, як із чужого посилання: те саме закривне застереження (js/safety.js).
+      // Воно подієве: лишається до закриття ×, а також після «Скинути» й пресета (після F5 зникає: піч із файлу
+      // лишається збереженою, а повідомлення - ні; чи знімати його раніше - рішення власника, REPORT §10). «Скасувати» повертає попередню піч і знімає повідомлення лише тоді, коли воно з'явилось саме
+      // від цього імпорту (від попереднього воно лишається). Тому hadImportNotice читаємо ДО showNotice: інакше воно
+      // завжди було б «уже показане» й «Скасувати» його не знімало б.
+      const hadImportNotice = !!document.querySelector(`#notices .notice[data-notice="${SAFETY_IMPORT_NOTICE_KEY}"]`);
+      showNotice(SAFETY_IMPORT_NOTICE_KEY, 'warn');
+      if (!hadImportNotice) snap.dropNotice = SAFETY_IMPORT_NOTICE_KEY;
       offerUndo('undoImport', snap);
     } catch (err) { console.error('import failed', err); config = snap.config; saveConfig(config); reject('notStove'); }
   });
