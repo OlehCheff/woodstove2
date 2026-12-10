@@ -640,6 +640,29 @@ export function legFootprints(cfg) {
     rectOf(sx * (w / 2 - LEG_INSET_CM), sz * (d / 2 - LEG_INSET_CM), LEG_SIZE_CM, LEG_SIZE_CM));
 }
 
+// Люк чистки в задній панелі: центр по висоті й радіуси отвору та кришки (см).
+// Єдине джерело для 3D (stove-builder.js) і розкладки DXF (bom.js). steelCm
+// передає викликач (у 3D лист додатково обмежений габаритами).
+export function cleanoutPortLayout(cfg, steelCm) {
+  const h = +cfg.dimensions.heightCm;
+  const baffleY = Math.max(steelCm * 4, Math.min(h - steelCm * 2, +cfg.baffle.heightCm));
+  return { yCm: Math.max(28, baffleY - 8), rCm: 3.4, capRCm: 4.1 };
+}
+
+// Два овальні отвори primary в передній панелі під дверима (см): висота центра
+// від низу панелі, розміри овала, зсув від осі, а також розмір ковзної заслінки
+// над ними (gateWCm x gateHCm). Єдине джерело для 3D, BOM і DXF: рядок BOM
+// «Primary — 2 овальні отвори + заслінка» має розмір саме цієї заслінки.
+// Товщина заслінки тут не задається (3D малює її 0.7 від листа, BOM лишає лист).
+export function primaryOvalLayout(cfg, steelCm) {
+  const { openingW, openingBottom } = doorOpening(cfg, steelCm);
+  const yCm = clamp(openingBottom * 0.45, steelCm * 3, 20);
+  const ovalWCm = clamp(openingW * 0.26, 4, 12);
+  const ovalHCm = clamp(yCm * 0.5, 1.6, 3.0);
+  const xCm = openingW * 0.2;
+  return { yCm, ovalWCm, ovalHCm, xCm, openingW, openingBottom, gateWCm: xCm + ovalWCm * 0.7, gateHCm: ovalHCm * 2.6 };
+}
+
 // Єдине джерело геометрії нижнього входу для 3D, BOM, фізики й валідатора.
 export function bottomIntakeGeometry(cfg) {
   const w = +cfg?.dimensions?.widthCm || 70;

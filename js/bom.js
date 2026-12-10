@@ -2,19 +2,20 @@
 // Розміри деталей рахуються за тими ж формулами, що й у stove-builder.js,
 // щоб специфікація збігалася з 3D-моделлю 1:1.
 import { PhysicsModel } from './physics-model.js';
-import { doorOpening, rearOutletLayout, bottomIntakeGeometry, secondaryHolePattern, baffleAngleSizeCm, INTAKE_MIN_STOP_PCT, LEG_SIZE_CM } from './config.js';
+import { doorOpening, rearOutletLayout, cleanoutPortLayout, primaryOvalLayout, bottomIntakeGeometry, secondaryHolePattern, baffleAngleSizeCm, INTAKE_MIN_STOP_PCT, LEG_SIZE_CM } from './config.js';
 import {
   ISO2768_M, ISO13920_B, tolFor, steelStrain, stainlessStrain, fireclayStrain,
   DESIGN_TEMP_C, FIT_MM, gapPerSideMm, filletA, stitch, weldSymbolSVG, ceilTo,
 } from './production.js';
 import { PROD_TXT, STR } from './i18n.js';
-import { safetyShortLines, safetyDxfNote } from './safety.js';
+import { safetyShortLines, safetyDxfNote, dxfAscii } from './safety.js';
+import { buildCutLayout, ELLIPSE_SEGMENTS } from './cutlayout.js';
 import { BLANK_ALLOWANCE, BLANK_ALLOWANCE_PCT } from './thresholds.js';
 
 const round = (v, d = 1) => Math.round(v * 10 ** d) / 10 ** d;
 const clampBom = (v, a, b) => Math.max(a, Math.min(b, v));
-// Нержавійка (secondary/tertiary труби) — теж метал, що йде під різ/зварювання;
-// без неї "Площа металу" й DXF губили ці деталі повністю.
+// Нержавійка (secondary/tertiary труби) — теж метал: входить у масу й "Площу металу".
+// У DXF ці труби не йдуть: їх купують готовими (див. прапорець flat у add()).
 const METAL_RX = /steel|сталь|нерж|stainless/;
 
 const NAME_EN = {
@@ -149,7 +150,7 @@ export function buildWeldPlan(cfg) {
   // W3 — комір ↔ верх, кругом
   const collarPart = g.isRear ? 'Комір заднього виходу' : 'Комір димоходу';
   own(collarPart, Math.PI * g.collarR * 2);
-  add({ key: 'collar', type: 'fillet', a: filletA(Math.min(t, 4)), allAround: true, lengthCm: Math.PI * g.collarR * 2 });
+  add({ key: 'collar', type: 'fillet', a: filletA(Math.min(t, 3)), allAround: true, lengthCm: Math.PI * g.collarR * 2 });
   // W4 — внутрішня труба ↔ верх (зсередини), кругом; лише у верхнього виходу
   // (у заднього кришка суцільна — внутрішньої труби немає, group.lengthCm=0).
   if (!g.isRear) own('Внутрішня димова труба (flue bell)', Math.PI * g.chimR * 2.12 + g.flueBellH);
@@ -269,7 +270,11 @@ export function buildBOM(cfg, physicsResult = null, lang = 'uk') {
   // kind: sheet | bar | tube | purchased. weldCm деталі береться з плану
   // швів (weldPlan.byPart за укр. назвою) — раніше тут був хардкод "повний
   // периметр панелі", що для спільних ребер рахував кожен шов двічі (2.1×).
-  const add = (name, qty, wCm, hCm, tCm, mat, note = '', kind = 'sheet', ownWeldCm = 0) => {
+  // flat (останній параметр, за замовчуванням false): розгортка з листа - плоска заготовка, яку ріжуть лазером чи
+  // плазмою з листа, а потім гнуть або вальцюють (кожух air-wash, стояки, коміри). Тип kind лишається 'tube' (у CSV
+  // «розгортка»). Труби (димохід, горизонтальні ділянки, flue bell, труби вторинного й третинного повітря) і профільні
+  // труби купують готовими (рішення власника), тож flat НЕ мають, як і прутки (kind 'bar'): з листа їх не ріжуть.
+  const add = (name, qty, wCm, hCm, tCm, mat, note = '', kind = 'sheet', ownWeldCm = 0, flat = false) => {
     const areaCm2 = round(wCm * hCm, 1);
     const massKg = round(areaCm2 * tCm * densityOf(mat), 2);
     // Деталі з 12-групового плану швів (W1–W12) отримують перелічену довжину
@@ -284,26 +289,31 @@ export function buildBOM(cfg, physicsResult = null, lang = 'uk') {
       name: trName(name), qty, wCm: round(wCm, 1), hCm: round(hCm, 1), tCm: round(tCm, 1),
       areaCm2, massKg, mat: translateMat(mat, lang), note: translateNote(note, lang), kind,
       weldCm: round(weldCm, 1), weldRef, tolMm: partTolMm(kind, wCm, hCm), fitRef: null, estimate: true,
+      // Фаза 4 (DXF): товщина в мм ДО округлення tCm, ознака різу з листа (лист або розгортка flat; метал - за укр. рядком
+      // матеріалу), отвори деталі (мм від лівого нижнього кута заготовки) і номер рядка (no) - його присвоює buildBOM
+      // після останнього add().
+      tMm: round(tCm * 10, 2), flat: flat === true, cutFromSheet: (kind === 'sheet' || flat === true) && METAL_RX.test(mat), features: [],
     };
     parts.push(part);
     return part;
   };
 
   // Корпус — сталь (шви: контур днища + вертикальні стики + верх)
-  add('Днище', 1, w, d, steelCm, `сталь ${steelMm} мм`, '', 'sheet', 2 * (w + d));
+  const floorP = add('Днище', 1, w, d, steelCm, `сталь ${steelMm} мм`, '', 'sheet', 2 * (w + d));
   add('Бічна панель (Л/П)', 2, d, h, steelCm, `сталь ${steelMm} мм`, '', 'sheet', 2 * (d + h));
+  let backP;
   if (isRear) {
     // Нотатку формуємо за мовою, а не регулярками translateNote: у EN-CSV
     // не має бути жодної кирилиці (тест 24).
     const cutNote = lang === 'en'
       ? `Ø${round(rl.collarR * 2, 1)} cm cut-out, centre ${round(rl.yCm, 1)} cm from the bottom`
       : `виріз Ø${round(rl.collarR * 2, 1)} см, центр ${round(rl.yCm, 1)} см від низу`;
-    add('Задня панель (виріз під задній вихід)', 1, w, h, steelCm, `сталь ${steelMm} мм`, cutNote, 'sheet', 2 * (w + h) + Math.PI * rl.collarR * 2);
+    backP = add('Задня панель (виріз під задній вихід)', 1, w, h, steelCm, `сталь ${steelMm} мм`, cutNote, 'sheet', 2 * (w + h) + Math.PI * rl.collarR * 2);
   } else {
-    add('Задня панель', 1, w, h, steelCm, `сталь ${steelMm} мм`, '', 'sheet', 2 * (w + h));
+    backP = add('Задня панель', 1, w, h, steelCm, `сталь ${steelMm} мм`, '', 'sheet', 2 * (w + h));
   }
   add('Передня панель — бічна (Л/П)', 2, sideW, h, steelCm, `сталь ${steelMm} мм`, '', 'sheet', 2 * (sideW + h));
-  add('Передня панель — під дверима', 1, openingW, openingBottom, steelCm, `сталь ${steelMm} мм`, '', 'sheet', 2 * (openingW + openingBottom));
+  const underDoorP = add('Передня панель — під дверима', 1, openingW, openingBottom, steelCm, `сталь ${steelMm} мм`, '', 'sheet', 2 * (openingW + openingBottom));
   add('Передня панель — над дверима', 1, openingW, h - openingTop, steelCm, `сталь ${steelMm} мм`, '', 'sheet', 2 * (openingW + (h - openingTop)));
   // Верх: у заднього виходу кришка суцільна — повноцінна варильна поверхня.
   if (isRear) {
@@ -370,17 +380,19 @@ export function buildBOM(cfg, physicsResult = null, lang = 'uk') {
   // виходу кришка суцільна, тож ця деталь не потрібна.
   if (!isRear) add('Внутрішня димова труба (flue bell)', 1, Math.PI * chimR * 1.06 * 2, flueBellH, 0.3, 'сталь 3 мм', 'Ø' + round(chimR * 2.12, 1) + ' см, розгортка', 'tube', Math.PI * chimR * 2);
   add('Люк чистки + кришка', 1, 8.2, 8.2, 0.9, 'сталь', 'Ø68/82 мм', 'purchased');
-  // Повітряні системи — короби/труби з листа 3 мм (маса = розгортка × товщина стінки).
+  // Повітряні системи — короби з листа 3 мм і готові труби (маса = розгортка × товщина стінки).
   const wallT = 0.3;
-  // Primary: 2 овальні отвори в передній плиті + ковзна заслінка.
-  add('Primary — 2 овальні отвори + заслінка', 1, 2 * (openingW * 0.26) + 6, Math.max(4, openingBottom * 0.45) * 2.6, steelCm, `сталь ${steelMm} мм`, 'отвори в передній плиті під дверцятами');
+  // Primary: 2 овальні отвори в передній плиті + ковзна заслінка. Розмір рядка - розмір заслінки з тієї самої функції,
+  // що й у 3D (primaryOvalLayout); товщину лишено листом корпусу (3D малює заслінку 0.7 від листа).
+  const oval = primaryOvalLayout(cfg, steelCm);
+  add('Primary — 2 овальні отвори + заслінка', 1, oval.gateWCm, oval.gateHCm, steelCm, `сталь ${steelMm} мм`, 'отвори в передній плиті під дверцятами');
   // Secondary: 2 стояки + поперечна SS-труба з отворами.
   const intake = bottomIntakeGeometry(cfg);
   const pattern = secondaryHolePattern(cfg);
   const secRiserDev = 2 * (cfg.secondaryAir.channelWidthCm + cfg.secondaryAir.channelDepthCm);
   // З нижнім входом стояк опускається до днища (на 8 см нижче, мінус лист).
   const riserLen = Math.max(12, cfg.secondaryAir.preheatLengthCm) + (intake.buildable ? 8 - steelCm : 0);
-  add('Secondary стояки (Л/П)', 2, secRiserDev, riserLen, wallT, 'сталь 3 мм', 'розгортка короба', 'tube');
+  add('Secondary стояки (Л/П)', 2, secRiserDev, riserLen, wallT, 'сталь 3 мм', 'розгортка короба', 'tube', 0, true);
   const fTube = fitByKey.tube;
   const holeNote = lang === 'en'
     ? `D32x1.5, ${pattern.count}xD${round(pattern.diaCm * 10, 0)} mm in ${pattern.rows} row(s), pitch ${round(pattern.pitchCm, 1)} cm${fTube ? `; axial float ${fTube.floatMm} mm, hole D${fTube.holeMm} mm` : ''}`
@@ -390,6 +402,7 @@ export function buildBOM(cfg, physicsResult = null, lang = 'uk') {
   // Нижній вхід secondary: профільний канал під днищем + щілина з повзуном.
   // Маса профілю рахується як розгортка стінки (kind 'tube'), а не як суцільний
   // брусок — інакше труба 60×40×2 «важила» б як пруток.
+  let facePlateP = null;
   if (intake.buildable) {
     const ductDev = 2 * (intake.ductW + intake.ductH);
     const armDev = 2 * (intake.ductD + intake.ductH);
@@ -408,8 +421,24 @@ export function buildBOM(cfg, physicsResult = null, lang = 'uk') {
       : `хід ${intake.slotW} см, механічний упор мін. ${INTAKE_MIN_STOP_PCT} %`;
     add('Нижній вхід — канал поздовжній', 1, ductDev, intake.ductLenCm, 0.2, 'сталь/профіль 2 мм', ductNote, 'tube', 2 * intake.ductLenCm + ductDev);
     add('Нижній вхід — колектор поперечний', 1, armDev, intake.armSpanCm, 0.2, 'сталь/профіль 2 мм', armNote, 'tube', 2 * intake.armSpanCm + armDev + 4 * (intake.holeW + intake.holeDepth));
-    add('Нижній вхід — плита з щілиною', 1, intake.ductW + 1.2, intake.ductH + 0.6, 0.3, 'сталь 3 мм', faceNote, 'sheet', 2 * (intake.ductW + intake.ductH));
+    facePlateP = add('Нижній вхід — плита з щілиною', 1, intake.ductW + 1.2, intake.ductH + 0.6, 0.3, 'сталь 3 мм', faceNote, 'sheet', 2 * (intake.ductW + intake.ductH));
     add('Нижній вхід — повзун + ручка', 1, intake.slotW + 1.6, intake.slotH + 1.2, 0.3, 'сталь 3 мм', sliderNote, 'sheet');
+  }
+  // Отвори листових деталей для різу (DXF): координати в мм від лівого нижнього кута заготовки, центр за ЗАОКРУГЛЕНИМ
+  // розміром деталі з BOM. Формули - ті самі, що в 3D (config.js: cleanoutPortLayout, primaryOvalLayout, rearOutletLayout,
+  // bottomIntakeGeometry). Щілину air-wash не ріжемо: її утворює кожух, а не деталь «над дверима».
+  const mm3 = (v) => round(v * 10, 3);
+  const cleanout = cleanoutPortLayout(cfg, steelCm);
+  backP.features.push({ key: 'cleanout', type: 'circle', cxMm: mm3(backP.wCm / 2), cyMm: mm3(cleanout.yCm), rMm: mm3(cleanout.rCm) });
+  if (isRear) backP.features.push({ key: 'rearOutlet', type: 'circle', cxMm: mm3(backP.wCm / 2), cyMm: mm3(rl.yCm), rMm: mm3(rl.collarR) });
+  if (intake.buildable) {
+    for (const sx of [-1, 1]) {
+      floorP.features.push({ key: 'floorWindow', type: 'rect', cxMm: mm3(floorP.wCm / 2 + sx * intake.riserX), cyMm: mm3(intake.holeZ + d / 2), wMm: mm3(intake.holeW), hMm: mm3(intake.holeDepth) });
+    }
+    facePlateP.features.push({ key: 'intakeSlot', type: 'rect', cxMm: mm3(facePlateP.wCm / 2), cyMm: mm3(facePlateP.hCm / 2), wMm: mm3(intake.slotW), hMm: mm3(intake.slotH) });
+  }
+  for (const sx of [-1, 1]) {
+    underDoorP.features.push({ key: 'primaryOval', type: 'ellipse', cxMm: mm3(underDoorP.wCm / 2 + sx * oval.xCm), cyMm: mm3(oval.yCm), rxMm: mm3(oval.ovalWCm / 2), ryMm: mm3(oval.ovalHCm / 2) });
   }
   if (cfg.combustion && cfg.combustion.tertiary && cfg.combustion.tertiary.enabled) {
     const fTert = fitByKey.tertiary;
@@ -422,7 +451,7 @@ export function buildBOM(cfg, physicsResult = null, lang = 'uk') {
   }
   // Air-wash: суцільна щілина над склом + флоп-заслінка + бокова ручка.
   const washW = Math.max(12, Math.min(w - steelCm * 3, doorW + 6));
-  add('Air-wash щілина + флоп', 1, washW, Math.max(3, cfg.airWash.gapCm * 4), wallT, 'сталь 3 мм', `щілина ${cfg.airWash.gapCm} см на всю ширину`, 'tube');
+  add('Air-wash щілина + флоп', 1, washW, Math.max(3, cfg.airWash.gapCm * 4), wallT, 'сталь 3 мм', `щілина ${cfg.airWash.gapCm} см на всю ширину`, 'tube', 0, true);
   add('Air-wash бокова ручка + тяга', 1, 6, 3, 0.8, 'сталь', 'права стінка, звʼязок з флопом', 'bar');
   // Шамот + ізоляція
   const cw = Math.max(10, w - steelCm * 2);
@@ -444,7 +473,7 @@ export function buildBOM(cfg, physicsResult = null, lang = 'uk') {
     const topAbs = h - rl.steelT / 2 + cfg.chimney.heightCm;
     const riserLen = Math.max(10, topAbs - riseY0);
     add('Димохід Ø' + cfg.chimney.diameterCm + ' см', 1, Math.PI * chimR * 2, riserLen, 0.3, 'сталь 3 мм', 'розгортка', 'tube', Math.PI * chimR * 2);
-    add('Комір заднього виходу', 1, Math.PI * collarR * 2, steelCm * 2.2, 0.4, 'сталь', '', 'tube');
+    add('Комір заднього виходу', 1, Math.PI * collarR * 2, steelCm * 2.2, 0.3, 'сталь', '', 'tube', 0, true);
     const connNote = lang === 'en'
       ? `Ø${cfg.chimney.diameterCm} cm, slope up towards the tee (practical recommendation, about 2%)`
       : `Ø${cfg.chimney.diameterCm} см, ухил угору до трійника (практична рекомендація, близько 2%)`;
@@ -467,10 +496,10 @@ export function buildBOM(cfg, physicsResult = null, lang = 'uk') {
     add('Горизонталь до стінного димоходу', 1, pipeDev, runCm, 0.3, 'сталь 3 мм', runNote, 'tube', pipeDev);
     add('Димохід Ø' + cfg.chimney.diameterCm + ' см — вертикаль', 1, pipeDev, Math.max(10, cfg.chimney.heightCm - wallRiseCm), 0.3, 'сталь 3 мм', 'розгортка', 'tube', pipeDev);
     add('Коліно 90°', 2, cfg.chimney.diameterCm, cfg.chimney.diameterCm * 1.3, 0.3, 'сталь', `Ø${cfg.chimney.diameterCm}`, 'purchased');
-    add('Комір димоходу', 1, Math.PI * collarR * 2, steelCm * 2.2, 0.4, 'сталь', '', 'tube');
+    add('Комір димоходу', 1, Math.PI * collarR * 2, steelCm * 2.2, 0.3, 'сталь', '', 'tube', 0, true);
   } else {
     add('Димохід Ø' + cfg.chimney.diameterCm + ' см', 1, Math.PI * chimR * 2, cfg.chimney.heightCm, 0.3, 'сталь 3 мм', 'розгортка', 'tube', Math.PI * chimR * 2);
-    add('Комір димоходу', 1, Math.PI * collarR * 2, steelCm * 2.2, 0.4, 'сталь', '', 'tube');
+    add('Комір димоходу', 1, Math.PI * collarR * 2, steelCm * 2.2, 0.3, 'сталь', '', 'tube', 0, true);
   }
   // Ніжки
   // Ніжки — ПРОФІЛЬНА труба 50×50×3 (≈4.4 кг/м), а не суцільний пруток:
@@ -493,6 +522,8 @@ export function buildBOM(cfg, physicsResult = null, lang = 'uk') {
     add('Тепловий екран — бічні (Л/П)', 2, d - 4, h * 0.78, 0.3, 'сталь 3 мм');
   }
 
+  // Номер деталі = 1-based індекс рядка BOM (перший стовпчик CSV і мітка в DXF). Новий рядок додавати лише за наявним порядком add().
+  parts.forEach((p, i) => { p.no = i + 1; });
   const steelMass = parts.filter(p => METAL_RX.test(p.mat)).reduce((s, p) => s + p.massKg * p.qty, 0);
   const brickMass = parts.filter(p => /firebrick|шамот/.test(p.mat)).reduce((s, p) => s + p.massKg * p.qty, 0);
   const glassMass = parts.filter(p => /glass|скло/.test(p.mat)).reduce((s, p) => s + p.massKg * p.qty, 0);
@@ -536,8 +567,8 @@ export function buildBOM(cfg, physicsResult = null, lang = 'uk') {
 
 export function bomToCsv(bom, lang = 'uk') {
   const head = lang === 'en'
-    ? 'Part,Qty,Width cm,Height cm,Thickness cm,Type,Blank area cm2,Mass kg,Material,Weld cm,Note'
-    : 'Деталь,К-ть,Ширина см,Висота см,Товщина см,Тип,Площа заготовки см2,Маса кг,Матеріал,Шов см,Примітка';
+    ? 'No,Part,Qty,Width cm,Height cm,Thickness cm,Type,Blank area cm2,Mass kg,Material,Weld cm,Note'
+    : '№,Деталь,К-ть,Ширина см,Висота см,Товщина см,Тип,Площа заготовки см2,Маса кг,Матеріал,Шов см,Примітка';
   const kindTxt = lang === 'en'
     ? { sheet: 'sheet', bar: 'bar', tube: 'developed', purchased: 'purchased' }
     : { sheet: 'лист', bar: 'планка', tube: 'розгортка', purchased: 'покупна' };
@@ -548,61 +579,98 @@ export function bomToCsv(bom, lang = 'uk') {
     return [p.note, p.weldRef, p.fitRef, tol].filter(Boolean).join('; ');
   };
   const rows = bom.parts.map((p) => [
-    p.name, p.qty, p.wCm, p.hCm, p.tCm, kindTxt[p.kind] || p.kind,
+    p.no, p.name, p.qty, p.wCm, p.hCm, p.tCm, kindTxt[p.kind] || p.kind,
     (p.kind === 'purchased' ? '' : p.areaCm2), p.massKg, p.mat, p.weldCm, noteOf(p),
   ].map(esc).join(','));
-  // Підсумок — теж рівно 11 полів (як заголовок і кожен рядок деталі): решта
+  // Підсумок — теж рівно 12 полів (як заголовок і кожен рядок деталі): решта
   // колонок порожні, а зведення тексту йде в останню (Примітка/Note), інакше
   // короткий "РАЗОМ,,сталь Х кг,..." рядок ламав табличні парсери, які
   // очікують однакову кількість полів у кожному рядку CSV.
   const summary = lang === 'en'
     ? `steel ${bom.totals.steelMassKg} kg, brick ${bom.totals.brickMassKg} kg, glass ${bom.totals.glassMassKg} kg, blanks ${bom.totals.cutAreaM2} m2 (+${BLANK_ALLOWANCE_PCT}% allowance), weld ${bom.totals.weldMeters} m, purchased ${bom.totals.purchasedCount} pcs, total ${bom.totals.totalMassKg} kg (estimate)`
     : `сталь ${bom.totals.steelMassKg} кг, шамот ${bom.totals.brickMassKg} кг, скло ${bom.totals.glassMassKg} кг, заготовки ${bom.totals.cutAreaM2} м2 (+${BLANK_ALLOWANCE_PCT}% запас), шов ${bom.totals.weldMeters} м, покупних ${bom.totals.purchasedCount} шт, загалом ${bom.totals.totalMassKg} кг (оцінка)`;
-  const totalsRow = [lang === 'en' ? 'TOTAL' : 'РАЗОМ', '', '', '', '', '', '', '', '', '', summary].map(esc).join(',');
-  // Виробничий шар (блок G): ще 2 рядки по 11 полів — довідка про допуски й
-  // дисклеймер стаціонарної моделі. Ті самі 11 колонок, решта полів порожні
-  // (як і в рядку РАЗОМ), текст — в останньому полі (Примітка/Note).
+  const totalsRow = ['', lang === 'en' ? 'TOTAL' : 'РАЗОМ', '', '', '', '', '', '', '', '', '', summary].map(esc).join(',');
+  // Виробничий шар (блок G): ще 2 рядки по 12 полів — довідка про допуски й
+  // дисклеймер стаціонарної моделі. Ті самі 12 колонок, решта полів порожні
+  // (як і в рядку РАЗОМ; мітка в колонці «Деталь», «№» порожня), текст — в останньому полі (Примітка/Note).
   const S = STR[lang] || STR.uk;
-  const tolRow = [tx.csvTolLabel, '', '', '', '', '', '', '', '', '', tx.csvTolerances].map(esc).join(',');
-  const noteRow = [tx.csvNoteLabel, '', '', '', '', '', '', '', '', '', S.transitionDisclaimerShort].map(esc).join(',');
+  const tolRow = ['', tx.csvTolLabel, '', '', '', '', '', '', '', '', '', tx.csvTolerances].map(esc).join(',');
+  const noteRow = ['', tx.csvNoteLabel, '', '', '', '', '', '', '', '', '', S.transitionDisclaimerShort].map(esc).join(',');
   return [head, ...rows, totalsRow, tolRow, noteRow].join('\n');
 }
 
-// DXF R12 (LINE + TEXT) — розкладка плоских деталей для плазми/лазера.
-// Одиниці — мм (1 см = 10 мм). Одна деталь = прямокутник + маркування.
-// Нотатка безпеки (js/safety.js): ASCII-коментар групи 999 на початку файлу + TEXT на окремому шарі NOTE. Кирилиці
-// в DXF немає навмисно: R12 не знає UTF-8, а кодової сторінки у файлі немає. Параметр lang на DXF не впливає.
-export function buildDXF(cfg, lang = 'uk') {
-  const bom = buildBOM(cfg, null, lang);
-  const flat = bom.parts.filter(p => METAL_RX.test(p.mat) && (p.kind === 'sheet' || p.kind === 'bar' || p.kind === 'tube'));
-  const sheetW = 2000; // мм корисна ширина листа
-  const gap = 20;      // мм між деталями
-  let x = 20, y = 20, rowH = 0, n = 0;
+// DXF R12 ASCII для лазерного/плазмового різу: листові сталеві деталі (kind sheet) і розгортки з листа (kind tube з
+// прапорцем flat у add()), розкладені js/cutlayout.js по листах 1250x2500 мм (окремі аркуші за товщиною). Одиниці -
+// міліметри. Сутності: LINE, CIRCLE, TEXT.
+// Шари: CUT (контури), HOLE (отвори), MARK (номери деталей = перший стовпчик BOM, службові рядки INFO/WARN), SHEET
+// (контур аркуша), NOTE (затверджена нотатка безпеки з js/safety.js). Нотатка: коментар групи 999 ПЕРШИМ рядком файлу
+// і окремий TEXT на шарі NOTE поза листами (y < 0). Кирилиці в DXF немає навмисно: R12 не знає UTF-8, а кодової
+// сторінки у файлі немає. Параметр lang на DXF не впливає (завжди англійський BOM). Без компенсації різу й підводів.
+const DXF_LAYERS = [['CUT', 1], ['HOLE', 5], ['MARK', 3], ['SHEET', 8], ['NOTE', 2]];
+
+// Повертає { text, layout }: рядок DXF і розкладка (sheets, oversize, notCut, warnings, orient) для перевірок і звітів.
+// opts - необов'язкові параметри buildCutLayout (для тестів і порівнянь; buildDXF їх не передає: орієнтація 'auto').
+export function buildDXFExport(cfg, opts = {}) {
+  const bom = buildBOM(cfg, null, 'en');
+  const layout = buildCutLayout(bom.parts, opts);
+  const { lenMm, widMm, marginMm, gapMm } = layout.sheet;
   const out = [];
-  const line = (x1, y1, x2, y2) => {
-    out.push('0', 'LINE', '8', 'CUT', '10', x1.toFixed(2), '20', y1.toFixed(2), '11', x2.toFixed(2), '21', y2.toFixed(2));
+  const f3 = (v) => (Math.abs(v) < 0.0005 ? 0 : v).toFixed(3);
+  const line = (layer, x1, y1, x2, y2) => {
+    out.push('0', 'LINE', '8', layer, '10', f3(x1), '20', f3(y1), '30', f3(0), '11', f3(x2), '21', f3(y2), '31', f3(0));
+  };
+  const circle = (layer, cx, cy, r) => {
+    out.push('0', 'CIRCLE', '8', layer, '10', f3(cx), '20', f3(cy), '30', f3(0), '40', f3(r));
   };
   const text = (tx, ty, h, s, layer = 'MARK') => {
-    out.push('0', 'TEXT', '8', layer, '10', tx.toFixed(2), '20', ty.toFixed(2), '40', h.toFixed(2), '1', s);
+    out.push('0', 'TEXT', '8', layer, '10', f3(tx), '20', f3(ty), '30', f3(0), '40', f3(h), '1', dxfAscii(s).slice(0, 200) || 'PART');
   };
-  // Мітка під початком координат (y < 0): розкладка деталей починається з y = 20 і йде вгору, тож мітка лежить поза
-  // листом і поза контурами деталей, не зсуває розкладку й не потрапляє під різ. Шар NOTE окремий від CUT і MARK
-  // (маркування деталей): його можна вимкнути, не чіпаючи різу.
+  const rect = (layer, x0, y0, x1, y1) => { line(layer, x0, y0, x1, y0); line(layer, x1, y0, x1, y1); line(layer, x1, y1, x0, y1); line(layer, x0, y1, x0, y0); };
+
+  // Службові рядки під нотаткою (y < 0): NOTE (10 мм) у (20, -30), далі INFO/WARN із кроком 14 мм від y = -50.
   const note = safetyDxfNote();
   text(20, -30, 10, note, 'NOTE');
-  for (const p of flat) {
-    const pw = p.wCm * 10, ph = p.hCm * 10;
-    for (let i = 0; i < p.qty; i++) {
-      if (x + pw > sheetW) { x = 20; y += rowH + gap; rowH = 0; }
-      line(x, y, x + pw, y); line(x + pw, y, x + pw, y + ph);
-      line(x + pw, y + ph, x, y + ph); line(x, y + ph, x, y);
-      n++;
-      text(x + 8, y + 8, Math.min(30, ph * 0.1), `${p.wCm}x${p.hCm} t${p.tCm} #${n}`);
-      x += pw + gap;
-      rowH = Math.max(rowH, ph);
+  const service = [`INFO UNITS MM. SHEET ${lenMm}X${widMm}. MARGIN ${marginMm} GAP ${gapMm}. NO KERF COMPENSATION, NO LEAD-INS. NUMBERS = BOM NO. SIMPLE SHELF LAYOUT, NOT OPTIMISED.`];
+  for (const w of layout.warnings) service.push(w.text);
+  // У DXF лише ASCII: знаки з назв замінюємо на читані, інакше dxfAscii лишив би пробіл («Ø17.5» -> «17.5», «50×50» -> «50 50»).
+  const asciiName = (s) => s.replace(/Ø/g, 'D').replace(/×/g, 'x').replace(/°/g, ' deg').replace(/[—–]/g, '-');
+  for (const n of layout.notCut) {
+    service.push(`INFO #${n.no} x${n.qty} ${n.reason} ${Math.round(n.wCm * 10)}x${Math.round(n.hCm * 10)} t${n.tMm} mm - ${asciiName(n.name)}`);
+  }
+  service.forEach((s, i) => text(20, -50 - 14 * i, 6, s));
+
+  for (const s of layout.sheets) {
+    rect('SHEET', s.x0, s.y0, s.x0 + s.wMm, s.y0 + s.hMm);
+    text(s.x0, s.hMm + 20, 20, `SHEET ${s.index} T${s.tMm} MM ${s.wMm}X${s.hMm} PARTS ${s.placements.length}`, 'SHEET');
+    for (const p of s.placements) {
+      for (const hf of p.features) {
+        if (hf.type === 'circle') circle('HOLE', hf.cx, hf.cy, hf.r);
+        else if (hf.type === 'rect') rect('HOLE', hf.cx - hf.w / 2, hf.cy - hf.h / 2, hf.cx + hf.w / 2, hf.cy + hf.h / 2);
+        else {
+          const pts = Array.from({ length: ELLIPSE_SEGMENTS }, (_, k) => {
+            const a = (2 * Math.PI * k) / ELLIPSE_SEGMENTS;
+            return [hf.cx + hf.rx * Math.cos(a), hf.cy + hf.ry * Math.sin(a)];
+          });
+          pts.forEach((pt, k) => { const q = pts[(k + 1) % pts.length]; line('HOLE', pt[0], pt[1], q[0], q[1]); });
+        }
+      }
+      rect('CUT', p.xMm, p.yMm, p.xMm + p.wMm, p.yMm + p.hMm);
+      text(p.markX, p.markY, p.markH, p.label);
     }
   }
-  return ['999', note, '0', 'SECTION', '2', 'ENTITIES', ...out, '0', 'ENDSEC', '0', 'EOF'].join('\n');
+
+  const head = ['0', 'SECTION', '2', 'HEADER', '9', '$ACADVER', '1', 'AC1009', '0', 'ENDSEC',
+    '0', 'SECTION', '2', 'TABLES',
+    '0', 'TABLE', '2', 'LTYPE', '70', '1', '0', 'LTYPE', '2', 'CONTINUOUS', '70', '0', '3', 'Solid line', '72', '65', '73', '0', '40', '0.0', '0', 'ENDTAB',
+    '0', 'TABLE', '2', 'LAYER', '70', String(DXF_LAYERS.length),
+    ...DXF_LAYERS.flatMap(([name, color]) => ['0', 'LAYER', '2', name, '70', '0', '62', String(color), '6', 'CONTINUOUS']),
+    '0', 'ENDTAB', '0', 'ENDSEC', '0', 'SECTION', '2', 'ENTITIES'];
+  return { text: ['999', note, ...head, ...out, '0', 'ENDSEC', '0', 'EOF'].join('\n'), layout };
+}
+
+export function buildDXF(cfg, lang = 'uk') {
+  void lang;
+  return buildDXFExport(cfg).text;
 }
 
 // Технічне креслення у SVG: front/side/top. Підлога — внизу (Y інвертований коректно).

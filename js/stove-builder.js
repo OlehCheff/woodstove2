@@ -1,6 +1,6 @@
 // Побудова печі: чиста функція (THREE, cfg) → { group, refs }. Без глобалів.
 import * as THREE from 'three';
-import { doorOpening, rearOutletLayout, bottomIntakeGeometry, secondaryHolePattern, baffleAngleSizeCm, LEG_SIZE_CM, LEG_INSET_CM } from './config.js';
+import { doorOpening, rearOutletLayout, cleanoutPortLayout, primaryOvalLayout, bottomIntakeGeometry, secondaryHolePattern, baffleAngleSizeCm, LEG_SIZE_CM, LEG_INSET_CM } from './config.js';
 
 function mat(cache, key, make) {
   if (!cache.has(key)) cache.set(key, make());
@@ -195,10 +195,7 @@ export function buildStove(cfg, cache = new Map()) {
   const airSystems = new THREE.Group(); airSystems.name = 'airSystems';
 
   // ---- PRIMARY: два овальні отвори в передній плиті ПІД дверцятами + ковзна заслінка (синя) ----
-  const primaryY = clamp(openingBottom * 0.45, steelT * 3, 20);
-  const ovalW = clamp(openingW * 0.26, 4, 12);
-  const ovalH = clamp(primaryY * 0.5, 1.6, 3.0);
-  const ovalX = openingW * 0.2;
+  const { yCm: primaryY, ovalWCm: ovalW, ovalHCm: ovalH, xCm: ovalX, gateWCm: gateW, gateHCm: gateH } = primaryOvalLayout(cfg, steelT);
   for (const ox of [-ovalX, ovalX]) {
     const hole = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, steelT * 1.8, 16), holeM);
     hole.scale.set(ovalW / 2, ovalH / 2, 1);
@@ -206,8 +203,7 @@ export function buildStove(cfg, cache = new Map()) {
     hole.position.set(ox, primaryY, d / 2 + steelT * 0.15);
     airSystems.add(hole);
   }
-  const gateW = ovalX + ovalW * 0.7;
-  const shutter = plate(gateW, ovalH * 2.6, steelT * 0.7, ductM);
+  const shutter = plate(gateW, gateH, steelT * 0.7, ductM);
   shutter.position.set(-gateW * 0.5 + gateW * (cfg.primaryAir.openPct / 100), primaryY, d / 2 + steelT * 0.8);
   shutter.name = 'primaryShutter'; airSystems.add(shutter);
   const primaryRod = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 3, 10), ductM);
@@ -383,7 +379,7 @@ export function buildStove(cfg, cache = new Map()) {
   const rearBaffleWall = plate(innerW, rearHgt, steelT, innerSteelM);
   rearBaffleWall.position.set(0, hoodY - rearHgt / 2, chimZ + collarR + steelT);
   gasChannels.add(rearBaffleWall);
-  const cleanY = Math.max(28, baffleY - 8);
+  const cleanY = cleanoutPortLayout(cfg, steelT).yCm;
   const cleanPort = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.4, 1.6, 20), holeM);
   cleanPort.rotation.x = Math.PI / 2; cleanPort.position.set(0, cleanY, -d / 2 - 0.3);
   gasChannels.add(cleanPort);
