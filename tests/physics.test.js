@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { PhysicsModel, optimizeConfig, compareOutlets, fitAirToPhi, pickBaffleCandidate, SCORE_INDIFFERENCE, MODEL_VERSION } from '../js/physics-model.js';
 import { parseConfigText, parseShareValue, applyImported } from '../js/sanitize.js';
 import { bootState } from '../js/persist.js';
-import { CONFIG_SCHEMA, defaultConfig, STORAGE_KEY, SCHEMA_VERSION, OPERATION_MODES, normalizeConfig, applyModePreset, applyModelPreset, validateConfig, deepMerge, encodeConfig, decodeConfig, doorOpening, DOOR_OVERLAP_CM, MODEL_PRESETS, rearOutletLayout, bottomIntakeGeometry, bottomIntakeCollisions, legFootprints, secondaryHolePattern, SECONDARY_AREA_PER_LITER_CM2, INTAKE_MIN_STOP_PCT, SECONDARY_DRILLS_CM, cleanoutPortLayout, primaryOvalLayout } from '../js/config.js';
+import { CONFIG_SCHEMA, defaultConfig, STORAGE_KEY, SCHEMA_VERSION, OPERATION_MODES, normalizeConfig, applyModePreset, applyModelPreset, validateConfig, deepMerge, encodeConfig, decodeConfig, doorOpening, DOOR_OVERLAP_CM, airWashLayout, MODEL_PRESETS, rearOutletLayout, bottomIntakeGeometry, bottomIntakeCollisions, legFootprints, secondaryHolePattern, SECONDARY_AREA_PER_LITER_CM2, INTAKE_MIN_STOP_PCT, SECONDARY_DRILLS_CM, cleanoutPortLayout, primaryOvalLayout, primaryGateLiftCm, hasDoorGlass, doorGlassSize, AIR_WASH_SLOT_H_CM } from '../js/config.js';
 import { STR, WARN_TXT, WARN_ARG, VALIDATION_TXT, OUTLET_TXT, PROD_TXT } from '../js/i18n.js';
 import { calibrateFromLog, isCalibrationCurrent, evaluateCalibration, detectJournalDesync, refreshLogPredictions, mergeCalibration, emptyCalibration, configSnapshot } from '../js/calibration.js';
 import { buildBOM, bomToCsv, buildDrawingSVG, buildDXF, buildDXFExport, bomGeometry, buildWeldPlan, buildFitPlan } from '../js/bom.js';
@@ -3695,7 +3695,27 @@ function names0() { return Object.keys(MODEL_PRESETS); }
           if (!isl || !near(isl.cxMm, plate.wCm * 5) || !near(isl.cyMm, plate.hCm * 5) || !near(isl.wMm, intake.slotW * 10) || !near(isl.hMm, intake.slotH * 10)) bad.push(`${name}:intakeSlot-pos`);
         }
       }
-      if (bom.parts.some((p) => p.features.length && p.qty !== 1) || bom.parts.some((p) => !p.cutFromSheet && p.features.length)) bad.push(`${name}:feature-qty`);
+      // На парних деталях (2 шт.) дозволено лише один круглий отвір під вісь air-wash: обидві копії однакові (друга перевертається).
+      const rodHoleOnly = (p) => p.qty === 2 && p.features.length === 1 && p.features[0].key === 'airWashRod' && p.features[0].type === 'circle';
+      if (bom.parts.some((p) => p.features.length && p.qty !== 1 && !rodHoleOnly(p)) || bom.parts.some((p) => !p.cutFromSheet && p.features.length)) bad.push(`${name}:feature-qty`);
+      // Air-wash: щілина в панелі над дверцятами й отвори під вісь у боковинах печі та боках кожуха - за формулами config.js.
+      {
+        const wa = airWashLayout(cfg, g.steelCm), { openingTop } = doorOpening(cfg, g.steelCm), near = (a, b) => Math.abs(a - b) <= 0.001;
+        const over = bom.parts.find((p) => /above door/.test(p.name)), sideRow = bom.parts.find((p) => p.name === 'Side panel (L/R)'), washRow = bom.parts.find((p) => p.name === 'Air-wash shroud — sides (L/R)');
+        const slot = over && feat(over, 'airWashSlot'), sh = sideRow && feat(sideRow, 'airWashRod'), wh = washRow && feat(washRow, 'airWashRod');
+        if (!slot || slot.length !== 1 || slot[0].type !== 'rect' || !near(slot[0].cxMm, over.wCm * 5) || !near(slot[0].cyMm, (wa.slotYCm - openingTop) * 10) || !near(slot[0].wMm, wa.slotWCm * 10) || !near(slot[0].hMm, wa.slotHCm * 10)) bad.push(`${name}:airWashSlot-pos`);
+        if (!sh || sh.length !== 1 || sideRow.qty !== 2 || !near(sh[0].cxMm, (g.steelCm + wa.rodBackCm) * 10) || !near(sh[0].cyMm, wa.rodYCm * 10) || !near(sh[0].rMm, wa.holeRCm * 10)) bad.push(`${name}:side-rod-pos`);
+        if (!wh || wh.length !== 1 || washRow.qty !== 2 || !near(wh[0].cxMm, wa.rodBackCm * 10) || !near(wh[0].cyMm, (wa.rodYCm - wa.slitY) * 10) || !near(wh[0].rMm, wa.holeRCm * 10)) bad.push(`${name}:shroud-rod-pos`);
+        // Коли над дверцятами є місце (щілина й вісь у межах корпусу), жоден із цих отворів не пропущено в розкладці жодної копії.
+        const fits = wa.aboveDoorOk && wa.rodYCm + wa.holeRCm + 0.2 <= cfg.dimensions.heightCm;
+        for (const [row, key] of [[over, 'airWashSlot'], [sideRow, 'airWashRod'], [washRow, 'airWashRod']]) {
+          if (!row) continue;
+          const pl = placements.filter((q) => q.no === row.no), has = pl.length === row.qty && pl.every((q) => q.features.filter((f) => f.key === key).length === 1);
+          const warned = layout.warnings.some((w) => w.no === row.no && w.key === key), big = layout.oversize.some((o) => o.no === row.no);
+          if (!big && (fits ? !has || warned : !has && !warned)) bad.push(`${name}:${key}-dropped #${row.no}`);
+        }
+        if (!wa.aboveDoorOk && !/does not fit above the door/.test(bom.parts.find((p) => p.name === 'Air-wash shroud — top').note)) bad.push(`${name}:slot-no-room-silent`);
+      }
       // З листа ріжуться листові деталі з металом і розгортки (прапорець flat, лише для kind 'tube'); профілі, труби, планки й покупні - ні.
       if (!bom.parts.every((p) => Number.isFinite(p.tMm) && typeof p.flat === 'boolean' && (!p.flat || p.kind === 'tube') && p.cutFromSheet === ((p.kind === 'sheet' || p.flat) && /steel|stainless/.test(p.mat)))) bad.push(`${name}:cutFromSheet`);
       return { bad, layout };
@@ -3721,21 +3741,24 @@ function names0() { return Object.keys(MODEL_PRESETS); }
     DXF_FACTS.overlap = overlapKeys.length;
     const oddWarn = overlapKeys.filter((k) => k !== `ws1/rear:FEATURE_OVERLAP:cleanout`);
     ok(oddWarn.length === 0 && overlapKeys.length === 5, 'DXF: попередження про отвори лише для ws1 із заднім виходом (люк чистки перекритий виходом, 5 режимів)', JSON.stringify({ n: overlapKeys.length, odd: oddWarn.slice(0, 3) }));
-    // Найменша перемичка отвір-край на матриці відносно товщини листа (числа для REPORT §11): вікна днища нижнього входу - рівно 1.0 товщини; поріг 2 мм на листі 8 мм - лише 0.25.
+    // Найменша перемичка отвір-край на матриці відносно товщини листа (числа для REPORT §11). Отвір під вісь air-wash у боках кожуха - 2 мм
+    // на листі 3 мм (рівно поріг cutlayout); решта отворів - не менше 1.0 товщини (вікна днища нижнього входу). Поріг 2 мм на листі 8 мм - лише 0.25.
     {
       const fb = (f) => (f.type === 'circle' ? [f.cxMm - f.rMm, f.cxMm + f.rMm, f.cyMm - f.rMm, f.cyMm + f.rMm] : f.type === 'ellipse' ? [f.cxMm - f.rxMm, f.cxMm + f.rxMm, f.cyMm - f.ryMm, f.cyMm + f.ryMm] : [f.cxMm - f.wMm / 2, f.cxMm + f.wMm / 2, f.cyMm - f.hMm / 2, f.cyMm + f.hMm / 2]);
-      let minRatio = Infinity, nFeat = 0; const where = new Set();
+      let minRatio = Infinity, nFeat = 0, rodMm = Infinity, rodRatio = Infinity; const where = new Set();
       for (const m of matrixCfgs) for (const p of buildBOM(m.cfg, null, 'en').parts) {
         if (!p.cutFromSheet) continue;
         const W = Math.round(p.wCm * 10), H = Math.round(p.hCm * 10);
         for (const f of p.features) {
-          const [x0, x1, y0, y1] = fb(f), r = Math.min(x0, y0, W - x1, H - y1) / p.tMm; nFeat++;
+          const [x0, x1, y0, y1] = fb(f), webMm = Math.min(x0, y0, W - x1, H - y1), r = webMm / p.tMm; nFeat++;
+          if (p.name === 'Air-wash shroud — sides (L/R)') { rodMm = Math.min(rodMm, webMm); rodRatio = Math.min(rodRatio, r); continue; }
           if (r < minRatio - 1e-9) { minRatio = r; where.clear(); }
           if (Math.abs(r - minRatio) < 1e-9) where.add(`${p.name}/${f.key}`);
         }
       }
-      DXF_FACTS.web = { minRatio: round(minRatio, 3), where: [...where].sort(), ratio8: HOLE_MIN / 8, nFeat };
-      ok(nFeat > 600 && DXF_FACTS.web.minRatio === 1 && DXF_FACTS.web.where.join() === 'Bottom/floorWindow' && DXF_FACTS.web.ratio8 === 0.25, `DXF: на матриці (${nFeat} отворів) найменша перемичка отвір-край - вікна днища нижнього входу, рівно ${DXF_FACTS.web.minRatio} товщини листа; поріг ${HOLE_MIN} мм на листі 8 мм - ${DXF_FACTS.web.ratio8} товщини`, JSON.stringify(DXF_FACTS.web));
+      DXF_FACTS.web = { minRatio: round(minRatio, 3), where: [...where].sort(), ratio8: HOLE_MIN / 8, rodMm: round(rodMm, 3), rodRatio: round(rodRatio, 3), nFeat };
+      ok(nFeat > 600 && DXF_FACTS.web.minRatio === 1 && DXF_FACTS.web.where.join() === 'Bottom/floorWindow' && DXF_FACTS.web.ratio8 === 0.25 && DXF_FACTS.web.rodMm === HOLE_MIN && DXF_FACTS.web.rodRatio === 0.667,
+        `DXF: на матриці (${nFeat} отворів) перемичка отвір-край: отвір під вісь у боках кожуха air-wash - ${DXF_FACTS.web.rodMm} мм (рівно поріг, ${DXF_FACTS.web.rodRatio} товщини), решта отворів - щонайменше ${DXF_FACTS.web.minRatio} товщини (вікна днища); поріг ${HOLE_MIN} мм на листі 8 мм - ${DXF_FACTS.web.ratio8} товщини`, JSON.stringify(DXF_FACTS.web));
     }
     const steel8 = (() => { const c0 = normalizeConfig(clone(defaultConfig)); c0.materials.steelThicknessMm = 8; return designInternals(c0); })();
     const r8 = checkDxf('steel8', steel8);
@@ -3851,17 +3874,16 @@ function names0() { return Object.keys(MODEL_PRESETS); }
     ok(SF.dxfAscii('A%%dб\nB\r\nC') === 'Ad B C' && SF.dxfAscii('Привіт') === '' && SF.dxfAscii('  x  ') === 'x', 'dxfAscii: кирилиця, переноси й % не потрапляють у значення DXF (інакше ламають пари код/значення)');
 
     // ======================= Фаза 4, раунд 2: розгортки з листа, заслінка primary, орієнтація «довгою стороною» / «стоячи» =======================
-    const clampT = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
     const normName = (s) => s.replace(/Ø\d+(\.\d+)?/g, 'Ø..');
     const sheetsByT = (lay) => { const o = {}; for (const s of lay.sheets) o[s.tMm] = (o[s.tMm] || 0) + 1; return o; };
 
     // ---- (1) Розгортки з листа: прапорець flat. Рішення по КОЖНІЙ назві рядка kind 'tube' і 'bar' (таблиця рішень у REPORT §11, тест документів звіряє
     // її з цими списками). Діаметр у назві стерто (Ø15 -> Ø..). Тип kind розгортки лишається 'tube': у CSV стовпчик «Тип» не змінюється.
     // Рішення власника (раунд 3): з листа ріжеться все, крім труб, - труби купують готовими (flue bell - теж труба, за назвою).
-    const FLAT_NAMES = ['Secondary стояки (Л/П)', 'Air-wash щілина + флоп', 'Комір димоходу', 'Комір заднього виходу'];
+    const FLAT_NAMES = ['Secondary стояки (Л/П)', 'Комір димоходу', 'Комір заднього виходу'];
     const PIPE_NAMES = ['Внутрішня димова труба (flue bell)', 'Димохід Ø.. см', 'Димохід Ø.. см — підйом', 'Димохід Ø.. см — вертикаль', 'Горизонтальний патрубок', 'Горизонталь до стінного димоходу'];
     const NOT_FLAT_NAMES = [...PIPE_NAMES, 'Secondary труба впоперек (SS)', 'Третинна труба (tertiary)', 'Нижній вхід — канал поздовжній', 'Нижній вхід — колектор поперечний', 'Ніжки 50×50',
-      'Дверцята — планки рами гориз. (верх/низ)', 'Дверцята — планки рами верт. (Л/П)', 'Уголки бафля (Л/П, 2 шт)', 'Air-wash бокова ручка + тяга'];
+      'Дверцята — планки рами гориз. (верх/низ)', 'Дверцята — планки рами верт. (Л/П)', 'Уголки бафля (Л/П, 2 шт)', 'Вісь air-wash заслінки (пруток Ø..)', 'Air-wash ручка заслінки', 'Напрямні primary-заслінки (Л/П)', 'Упор primary-заслінки (нижній)'];
     DXF_FACTS.flatNames = FLAT_NAMES; DXF_FACTS.notFlatNames = NOT_FLAT_NAMES;
     {
       const flatCfgs = [
@@ -3897,13 +3919,23 @@ function names0() { return Object.keys(MODEL_PRESETS); }
       for (const l of ['uk', 'en']) {
         const b = buildBOM(cases.default, null, l), csv = bomToCsv(b, l).split('\n'), wordT = l === 'en' ? 'developed' : 'розгортка', wordS = l === 'en' ? 'sheet' : 'лист', wordB = l === 'en' ? 'bar' : 'планка';
         const typeOf = (p) => { const c = csvCells(csv[p.no]); return c.length === 12 && c[0] === String(p.no) ? c[6] : null; };
-        ok(b.parts.filter((p) => p.flat).length === 3 && b.parts.filter((p) => p.kind === 'tube').every((p) => typeOf(p) === wordT) && b.parts.filter((p) => p.kind === 'sheet').every((p) => typeOf(p) === wordS) && b.parts.filter((p) => p.kind === 'bar').every((p) => typeOf(p) === wordB),
+        ok(b.parts.filter((p) => p.flat).length === 2 && b.parts.filter((p) => p.kind === 'tube').every((p) => typeOf(p) === wordT) && b.parts.filter((p) => p.kind === 'sheet').every((p) => typeOf(p) === wordS) && b.parts.filter((p) => p.kind === 'bar').every((p) => typeOf(p) === wordB),
           `BOM CSV ${l}: стовпчик «Тип» не змінився (розгортки й труби - «${wordT}», листові - «${wordS}», планки - «${wordB}»), хоч розгортки тепер ріжуться`);
       }
       // Розгортки лежать на листах своєї товщини з мітками, без отворів, і не згадані рядками INFO (default; далі те саме по всій матриці).
       const dBom = buildBOM(cases.default, null, 'en'), dLay = checked.find(([n]) => n === 'default')[1], dPl = dLay.sheets.flatMap((s) => s.placements), dFlat = dBom.parts.filter((p) => p.flat), dTxt = buildDXF(cases.default);
-      ok(dFlat.length === 3 && dFlat.every((p) => dPl.filter((q) => q.no === p.no).length === p.qty && dPl.filter((q) => q.no === p.no).every((q) => q.features.length === 0 && q.tMm === p.tMm) && !dTxt.includes(`\nINFO #${p.no} `)) && dLay.notCut.every((n) => !dFlat.some((p) => p.no === n.no)),
-        'DXF: розгортки (default: стояки, air-wash, комір) розкладені на листах своєї товщини, без отворів, і не згадані рядками INFO');
+      ok(dFlat.length === 2 && dFlat.every((p) => dPl.filter((q) => q.no === p.no).length === p.qty && dPl.filter((q) => q.no === p.no).every((q) => q.features.length === 0 && q.tMm === p.tMm) && !dTxt.includes(`\nINFO #${p.no} `)) && dLay.notCut.every((n) => !dFlat.some((p) => p.no === n.no)),
+        'DXF: розгортки (default: стояки, комір) розкладені на листах своєї товщини, без отворів, і не згадані рядками INFO');
+      // Перероблені вузли: заслінки й чотири деталі кожуха air-wash - листові 3 мм, ріжуться без отворів; напрямні primary - планка (INFO).
+      {
+        const REDONE = ['Secondary air damper', 'Primary — 2 oval holes + gate', 'Air-wash shroud — top', 'Air-wash shroud — fire-side wall', 'Air-wash shroud — sides (L/R)', 'Air-wash flap'];
+        const rows = REDONE.map((n) => dBom.parts.find((p) => p.name === n)), guide = dBom.parts.find((p) => p.name === 'Primary gate guides (L/R)');
+        // Єдиний отвір серед цих шести - під вісь air-wash у боках кожуха.
+        const holesWant = (p) => (p.name === 'Air-wash shroud — sides (L/R)' ? 'airWashRod' : '');
+        ok(rows.every((p) => p && p.kind === 'sheet' && p.cutFromSheet && !p.flat && p.tMm === 3 && p.features.map((f) => f.key).join() === holesWant(p) && dPl.filter((q) => q.no === p.no).length === p.qty && dPl.filter((q) => q.no === p.no).every((q) => q.tMm === 3) && !dTxt.includes(`\nINFO #${p.no} `))
+          && guide && guide.kind === 'bar' && guide.qty === 2 && !guide.cutFromSheet && dPl.every((q) => q.no !== guide.no) && dTxt.includes(`\nINFO #${guide.no} x2 bar `) && !dBom.parts.some((p) => p.name === 'Air-wash slit + flap'),
+        'DXF: заслінки primary й вторинна, 3 деталі кожуха air-wash і його заслінка ріжуться з листа 3 мм (отвір лише під вісь у боках кожуха); напрямні primary - планка (рядок INFO); старої смуги air-wash немає');
+      }
       // Труби не ріжуться (купуються готовими): жодна не лежить на листі, кожна має рядок INFO - default, задній вихід, маршрут «у стінний димохід».
       const pipeBad = [];
       for (const [label, cfg] of [['default', cases.default], ['rear', mk((c) => { c.chimney.outlet = 'rear'; })], ['wall', mk((c) => { c.chimney.route = 'wall'; })]]) {
@@ -3936,13 +3968,15 @@ function names0() { return Object.keys(MODEL_PRESETS); }
         for (const p of bom.parts.filter((q) => q.flat)) if (pl.filter((q) => q.no === p.no).length + lay.oversize.filter((o) => o.no === p.no).length !== p.qty || lay.notCut.some((n) => n.no === p.no)) badP.push(`${m.label}:#${p.no}`);
       }
       ok(badP.length === 0, `DXF: у кожному з ${matrixCfgs.length} конфігів матриці всі копії кожної розгортки розкладені (чи в oversize) і жодна не лежить у списку «не ріжеться»`, JSON.stringify(badP.slice(0, 4)));
-      // Довгий стояк: розгортка більша за лист не ділиться, а дає наявне попередження OVERSIZE і рядок WARN на кожну копію; решта файлу чинна. 400 см - поза
-      // схемою (normalizeConfig обрізає довжину підігріву до 140 см), конфіг передано напряму; без нижнього входу довжина стояка = довжині підігріву.
-      const longC = clone(cases.default); longC.secondaryAir.preheatLengthCm = 400; longC.secondaryAir.bottomIntake = false;
-      const eLong = buildDXFExport(longC), riserP = buildBOM(longC, null, 'en').parts.find((p) => p.name === 'Secondary risers (L/R)'), rLong = checkDxf('riser4000', longC), rLongT = checkDxf('riser4000/tall', longC, 'tall');
-      const riserW = riserP && Math.round(riserP.wCm * 10);
-      ok(riserP && riserP.flat && riserP.cutFromSheet && riserP.qty === 2 && Math.round(riserP.hCm * 10) === 4000 && eLong.layout.oversize.length === 2 && eLong.layout.oversize.every((o, i) => o.no === riserP.no && o.copy === i + 1 && o.wMm === 4000 && o.hMm === riserW)
-        && eLong.layout.sheets.every((s) => s.placements.every((q) => q.no !== riserP.no)) && eLong.layout.warnings.filter((w) => w.code === 'OVERSIZE').length === 2
+      // Довгий стояк: розгортка більша за лист не ділиться, а дає наявне попередження OVERSIZE і рядок WARN на кожну копію; решта файлу чинна. Стояк не вищий за
+      // поперечну трубу під бафлем, тож 4000 мм - лише поза схемою: корпус 450 см, бафль 420 см (труба на 414 см), підігрів 400 см; конфіг передано напряму.
+      const longC = clone(cases.default); longC.dimensions.heightCm = 450; longC.baffle.heightCm = 420; longC.secondaryAir.preheatLengthCm = 400; longC.secondaryAir.bottomIntake = false;
+      const eLong = buildDXFExport(longC), longParts = buildBOM(longC, null, 'en').parts, riserP = longParts.find((p) => p.name === 'Secondary risers (L/R)'), rLong = checkDxf('riser4000', longC), rLongT = checkDxf('riser4000/tall', longC, 'tall');
+      const riserW = riserP && Math.round(riserP.wCm * 10), overR = eLong.layout.oversize.filter((o) => riserP && o.no === riserP.no);
+      const overOther = eLong.layout.oversize.filter((o) => !riserP || o.no !== riserP.no);
+      ok(riserP && riserP.flat && riserP.cutFromSheet && riserP.qty === 2 && Math.round(riserP.hCm * 10) === 4000 && overR.length === 2 && overR.every((o, i) => o.copy === i + 1 && o.wMm === 4000 && o.hMm === riserW)
+        && overOther.every((o) => !longParts[o.no - 1].flat && Math.max(o.wMm, o.hMm) > 2480)
+        && eLong.layout.sheets.every((s) => s.placements.every((q) => q.no !== riserP.no)) && eLong.layout.warnings.filter((w) => w.code === 'OVERSIZE').length === 2 + overOther.length
         && [1, 2].every((k) => eLong.text.includes(`\nWARN #${riserP.no}-${k} does not fit sheet 2500x1250 (usable 2480x1230): 4000x${riserW} mm t3\n`)) && rLong.bad.length === 0 && rLongT.bad.length === 0,
       'DXF: розгортка стояка довжиною 4000 мм не влазить у лист: oversize + WARN на кожну з двох копій, без ділення на частини, решта файлу чинна (обидві політики)', JSON.stringify([...rLong.bad, ...rLongT.bad].slice(0, 3)));
       DXF_FACTS.longRiserMm = riserP ? Math.round(riserP.hCm * 10) : 0;
@@ -3967,68 +4001,578 @@ function names0() { return Object.keys(MODEL_PRESETS); }
         count: exCount, runs: exRuns, over: [...exOver.off].sort(), overShields: [...exOver.on].sort(), shield, shieldWhere: [...shieldWhere].sort(), backSizes: [...backSizes].sort(), maxFlatMm: exMax, maxFlatName: exMaxName, wHi: Wb[1], hHi: Hb[1],
         dims: `${Wb[0]}…${Wb[1]} × ${Db[0]}…${Db[1]} × ${Hb[0]}…${Hb[1]}`, dia: `${lo.chimney.diameterCm}…${hi.chimney.diameterCm}`, chH: `${lo.chimney.heightCm}…${hi.chimney.heightCm}`, conn: `${lo.chimney.connectorLengthCm}…${hi.chimney.connectorLengthCm}`,
       };
-      ok(exBad.length === 0 && exCount === 40 && exRuns === 80 && [...exOver.off].sort().join('|') === backNames && [...exOver.on].sort().join('|') === `${backNames}|Тепловий екран — задній` && shield && shield.wMm === 1360 && shield.hMm === 1404 && DXF_FACTS.extremes.shieldWhere.join() === ['rear', 'top'].flatMap((o) => ['up', 'wall'].map((r) => `${Wb[1]}x${Hb[1]}/${o}/${r}`)).sort().join() && DXF_FACTS.extremes.backSizes.join() === `${Wb[1] * 10}x${Hb[1] * 10}` && exMax === 1065 && exMaxName === 'Secondary стояки (Л/П)',
+      ok(exBad.length === 0 && exCount === 40 && exRuns === 80 && [...exOver.off].sort().join('|') === backNames && [...exOver.on].sort().join('|') === `${backNames}|Тепловий екран — задній` && shield && shield.wMm === 1360 && shield.hMm === 1404 && DXF_FACTS.extremes.shieldWhere.join() === ['rear', 'top'].flatMap((o) => ['up', 'wall'].map((r) => `${Wb[1]}x${Hb[1]}/${o}/${r}`)).sort().join() && DXF_FACTS.extremes.backSizes.join() === `${Wb[1] * 10}x${Hb[1] * 10}` && exMax === 925 && exMaxName === 'Secondary стояки (Л/П)',
         `DXF: у ${exCount} крайніх комбінаціях меж схеми (габарити ${DXF_FACTS.extremes.dims}, вихід, маршрут, димохід Ø${DXF_FACTS.extremes.dia}, висота ${DXF_FACTS.extremes.chH}, патрубок ${DXF_FACTS.extremes.conn} см), без теплових екранів і з ними (${exRuns} прогонів), жоден flat не більший за лист (найдовша розгортка ${exMax} мм: ${exMaxName}); OVERSIZE дає задня панель, а з екранами ще й задній тепловий екран ${shield && shield.wMm} x ${shield && shield.hMm} мм`, JSON.stringify({ exBad: exBad.slice(0, 3), over: [...exOver.off], overShields: [...exOver.on], shield, exMax, exMaxName }));
       // Матриця з увімкненими тепловими екранами: теж жодної деталі більшої за лист (найбільший пресет 118 x 78 x 121 см, екрани влазять).
       DXF_FACTS.matrixShields = matrixCfgs.filter((m) => { const c = clone(m.cfg); c.visibility.shields = true; return buildCutLayout(buildBOM(c, null, 'en').parts).oversize.length > 0; }).length;
       ok(DXF_FACTS.matrixShields === 0, `DXF: у ${matrixCfgs.length} конфігах матриці з увімкненими тепловими екранами жодна деталь не більша за лист (OVERSIZE 0)`);
     }
 
-    // ---- (2) Заслінка primary: розмір рядка BOM = розмір ковзної заслінки з тієї самої функції, що й 3D (primaryOvalLayout) ----
+    // ---- (2) Заслінка primary та перероблені вузли: одна пластина на обидва овали ходить угору; 3D і BOM з тих самих функцій config.js ----
     {
-      // ТОЧНІ формули з stove-builder.js ДО винесення (gateW = ovalX + ovalW * 0.7; висота = ovalH * 2.6), а не з config.js.
-      const oldGate = (cfg, sc) => {
-        const dO = doorOpening(cfg, sc), y = clampT(dO.openingBottom * 0.45, sc * 3, 20), ow = clampT(dO.openingW * 0.26, 4, 12), oh = clampT(y * 0.5, 1.6, 3.0), x = dO.openingW * 0.2;
-        return { w: x + ow * 0.7, h: oh * 2.6 };
-      };
-      // Стара облікова оцінка рядка BOM (до зміни): 2*(openingW*0.26)+6 на max(4, openingBottom*0.45)*2.6 (мають лишитися лише тут, у порівнянні).
-      const oldRow = (g) => ({ w: 2 * (g.openingW * 0.26) + 6, h: Math.max(4, g.openingBottom * 0.45) * 2.6 });
+      // 3D без three.js: stove-builder.js виконується з мінімальною підміною THREE, яка лише зберігає розміри геометрії та положення мешів.
+      class V { constructor(x = 0, y = 0, z = 0) { this.set(x, y, z); } set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; } setScalar(v) { return this.set(v, v, v); } clone() { return new V(this.x, this.y, this.z); } normalize() { return this; } }
+      class Obj { constructor() { this.position = new V(); this.rotation = new V(); this.scale = new V(1, 1, 1); this.children = []; this.userData = {}; this.name = ''; this.visible = true; } add(...o) { this.children.push(...o); return this; } clone() { const c = new this.constructor(this.geometry, this.material); c.position.set(this.position.x, this.position.y, this.position.z); c.rotation.set(this.rotation.x, this.rotation.y, this.rotation.z); c.name = this.name; c.children = this.children.map((k) => k.clone()); return c; } traverse(f) { f(this); this.children.forEach((c) => c.traverse(f)); } }
+      class Mesh extends Obj { constructor(geometry, material) { super(); this.geometry = geometry; this.material = material; } }
+      class Mat { constructor(p) { Object.assign(this, p); this.color = { setHex() {} }; } clone() { return new Mat(this); } }
+      class Geo { constructor(...args) { this.args = args; } clone() { return this; } }
+      class Box extends Geo {}
+      class Arrow extends Obj { constructor() { super(); this.line = Object.assign(new Obj(), { material: new Mat() }); this.cone = Object.assign(new Obj(), { material: new Mat() }); } }
+      globalThis.__THREE_STUB__ = { Group: class extends Obj {}, Mesh, MeshStandardMaterial: Mat, MeshBasicMaterial: Mat, BoxGeometry: Box, CylinderGeometry: class extends Geo {}, SphereGeometry: class extends Geo {}, TorusGeometry: class extends Geo {}, ArrowHelper: Arrow, Vector3: V, DoubleSide: 2, MathUtils: { degToRad: (v) => v * Math.PI / 180 } };
+      const stubbed = readFileSync(new URL('../js/stove-builder.js', import.meta.url), 'utf8')
+        .replace("import * as THREE from 'three';", 'const THREE = globalThis.__THREE_STUB__;')
+        .replace("'./config.js'", `'${new URL('../js/config.js', import.meta.url).href}'`);
+      const { buildStove } = await import(`data:text/javascript,${encodeURIComponent(stubbed)}`);
+      const find = (root, name) => { let hit = null; root.traverse((n) => { if (n.name === name && !hit) hit = n; }); return hit; };
+      const boxes = (g) => g.children.filter((c) => c.geometry instanceof Box).map((m) => ({ w: m.geometry.args[0], h: m.geometry.args[1], d: m.geometry.args[2], x: m.position.x, y: m.position.y, z: m.position.z, name: m.name, rx: m.rotation.x }));
+
       const gateCfgs = [['default', cases.default], ...Object.keys(MODEL_PRESETS).map((n) => [n, cases[n]])];
-      for (const [w, d, h, dw, dh, st] of [[30, 30, 40, 20, 20, 3], [140, 120, 180, 90, 100, 8], [60, 50, 80, 35, 40, 4], [100, 60, 120, 15, 60, 6], [46, 43, 47, 40, 20, 3], [75, 55, 100, 60, 35, 5], [38, 33, 52, 25, 28, 7]]) {
-        const c = normalizeConfig(clone(defaultConfig)); Object.assign(c.dimensions, { widthCm: w, depthCm: d, heightCm: h }); Object.assign(c.door, { widthCm: dw, heightCm: dh }); c.materials.steelThicknessMm = st;
+      const extra = [[30, 30, 40, 20, 20, 3], [140, 120, 180, 90, 100, 8], [60, 50, 80, 35, 40, 4], [100, 60, 120, 15, 60, 6], [46, 43, 47, 40, 20, 3], [75, 55, 100, 60, 35, 5], [38, 33, 52, 25, 28, 7]];
+      for (const w of [30, 140]) for (const d of [30, 120]) for (const h of [40, 180]) for (const door of [20, 70]) for (const st of [3, 8]) extra.push([w, d, h, door, door, st]);
+      for (const [w, d, h, dw, dh, st] of extra) {
+        const c = normalizeConfig(clone(defaultConfig)); Object.assign(c.dimensions, { widthCm: w, depthCm: d, heightCm: h }); Object.assign(c.door, { widthCm: dw, heightCm: dh, preferredWidthCm: dw, preferredHeightCm: dh }); c.materials.steelThicknessMm = st;
         gateCfgs.push([`${w}x${d}x${h}/door${dw}x${dh}/steel${st}`, designInternals(normalizeConfig(c))]);
       }
-      const badG = [];
-      for (const [label, cfg] of gateCfgs) {
-        const g = bomGeometry(cfg), steel3d = Math.min(cfg.materials.steelThicknessMm / 10, g.w / 6, g.d / 6, g.h / 8);
-        // 3D (steelT з обмеженням габаритами) і BOM (steelCm без нього): у обох випадках нове значення = стара формула, бітово.
-        for (const sc of [g.steelCm, steel3d]) {
-          const po = primaryOvalLayout(cfg, sc), want = oldGate(cfg, sc);
-          if (po.gateWCm !== want.w || po.gateHCm !== want.h || po.gateWCm !== po.xCm + po.ovalWCm * 0.7 || po.gateHCm !== po.ovalHCm * 2.6) badG.push(`${label}:layout steel=${sc}`);
+      const steel3d = (c) => Math.min(c.materials.steelThicknessMm / 10, c.dimensions.widthCm / 6, c.dimensions.depthCm / 6, c.dimensions.heightCm / 8);
+
+      // (а) Закрита пластина (розміру з BOM, у положенні з 3D) перекриває ОБИДВА еліпси, що ріжуться в DXF, повністю; відкрита - не перекриває жодного; площа росте.
+      const openArea = (oval, plate) => { // чисельно, смужками по 1/400 ширини овала (мм²)
+        let a = 0; const N = 400, dx = (2 * oval.rx) / N;
+        for (let i = 0; i < N; i++) {
+          const x = oval.cx - oval.rx + (i + 0.5) * dx, half = oval.ry * Math.sqrt(Math.max(0, 1 - ((x - oval.cx) / oval.rx) ** 2));
+          const covered = x >= plate.x0 && x <= plate.x1 ? Math.max(0, Math.min(oval.cy + half, plate.y1) - Math.max(oval.cy - half, plate.y0)) : 0;
+          a += (2 * half - covered) * dx;
         }
-        const po = primaryOvalLayout(cfg, g.steelCm), rowUk = buildBOM(cfg, null, 'uk').parts.find((p) => p.name === 'Primary — 2 овальні отвори + заслінка');
-        const rowEn = rowUk && buildBOM(cfg, null, 'en').parts.find((p) => p.no === rowUk.no);
-        if (!rowUk || rowUk.wCm !== round(po.gateWCm, 1) || rowUk.hCm !== round(po.gateHCm, 1) || rowUk.tCm !== round(g.steelCm, 1) || rowUk.kind !== 'sheet' || rowUk.qty !== 1 || rowUk.note !== 'отвори в передній плиті під дверцятами'
-          || Math.abs(rowUk.areaCm2 - po.gateWCm * po.gateHCm) > 0.06 || !rowUk.cutFromSheet || rowUk.features.length !== 0 || !rowEn || rowEn.name !== 'Primary — 2 oval holes + gate' || rowEn.wCm !== rowUk.wCm || rowEn.hCm !== rowUk.hCm) badG.push(`${label}:bom-row ${rowUk && rowUk.wCm}x${rowUk && rowUk.hCm}`);
+        return a;
+      };
+      const badA = [];
+      for (const [label, cfg] of gateCfgs) {
+        const parts = buildBOM(cfg, null, 'en').parts, row = parts.find((p) => p.name === 'Primary — 2 oval holes + gate'), under = parts.find((p) => /below door/.test(p.name));
+        const ovals = under.features.filter((f) => f.key === 'primaryOval').map((f) => ({ cx: f.cxMm - under.wCm * 5, cy: f.cyMm, rx: f.rxMm, ry: f.ryMm }));
+        if (ovals.length !== 2 || !(ovals[0].cx < 0 && ovals[1].cx > 0)) badA.push(`${label}:ovals`);
+        const areaAt = [];
+        for (let pct = 0; pct <= 100; pct++) {
+          const c = clone(cfg); c.primaryAir.openPct = pct;
+          const sh = (pct % 25 === 0) ? find(buildStove(c).group, 'primaryShutter') : null;
+          const po = primaryOvalLayout(c, steel3d(c)), cy = sh ? sh.position.y * 10 : (po.yCm + primaryGateLiftCm(po, pct)) * 10;
+          if (sh && (Math.abs(sh.position.y - po.yCm - primaryGateLiftCm(po, pct)) > 1e-9 || sh.position.x !== 0)) badA.push(`${label}:3d-pos ${pct}`);
+          const plate = { x0: -row.wCm * 5, x1: row.wCm * 5, y0: cy - row.hCm * 5, y1: cy + row.hCm * 5 };
+          areaAt.push(ovals.map((o) => openArea(o, plate)));
+          if (pct === 0 && !ovals.every((o) => o.cx - o.rx - plate.x0 >= 5 && plate.x1 - o.cx - o.rx >= 5 && o.cy - o.ry - plate.y0 >= 5 && plate.y1 - o.cy - o.ry >= 5)) badA.push(`${label}:overlap<5mm`);
+        }
+        ovals.forEach((o, k) => {
+          const full = Math.PI * o.rx * o.ry, a = areaAt.map((v) => v[k]);
+          if (a[0] > 1e-9) badA.push(`${label}:closed-leaks ${a[0]}`);
+          if (a[100] < 0.995 * full || a[100] > 1.001 * full) badA.push(`${label}:not-open ${a[100] / full}`);
+          if (!a.every((v, i) => i === 0 || v >= a[i - 1] - 1e-9) || !(a[25] > 0.1 * full && a[50] > a[25] && a[50] > 0.35 * full && a[50] < 0.65 * full && a[75] > a[50])) badA.push(`${label}:monotone`);
+        });
       }
-      ok(badG.length === 0, `Заслінка primary: primaryOvalLayout віддає gateWCm/gateHCm рівно за старими формулами 3D (ovalX + ovalW * 0.7; ovalH * 2.6), рядок BOM має цей розмір, товщину листа, ту саму назву, примітку й тип - ${gateCfgs.length} конфігів (default, 10 пресетів і довільні)`, JSON.stringify(badG.slice(0, 3)));
+      ok(badA.length === 0, `Заслінка primary: 0 % - пластина з BOM перекриває обидва еліпси повністю (нахлест від 5 мм), 100 % - обидва відкриті, відкрита площа росте з повзунком; ${gateCfgs.length} конфігів (default, WS-1…WS-10, крайні габарити)`, JSON.stringify(badA.slice(0, 4)));
+
+      // (б) Пластина й напрямні не виходять за низ печі (коректні конфіги); раму дверцят (за 3D) зачіпають лише там, де про це сказано в нотатці рядка.
+      const badB = []; let validN = 0, noted = 0;
+      for (const [label, cfg] of gateCfgs) {
+        const po = primaryOvalLayout(cfg, steel3d(cfg)), c = clone(cfg); c.primaryAir.openPct = 100;
+        const g = buildStove(c).group, doorBottom = (() => { const pivot = find(g, 'doorPivot'), leaf = pivot.children[0]; return Math.min(...boxes(leaf).map((b) => pivot.position.y + leaf.position.y + b.y - b.h / 2)); })();
+        const sh = find(g, 'primaryShutter'), guides = boxes(find(g, 'airSystems')).filter((b) => b.w === 0.9 || b.w === 1.5);
+        const top = Math.max(sh.position.y + po.gateHCm / 2, ...guides.map((b) => b.y + b.h / 2)), bottom = Math.min(po.yCm - po.gateHCm / 2, ...guides.map((b) => b.y - b.h / 2));
+        const uk = buildBOM(cfg, null, 'uk').parts.find((p) => /^Primary/.test(p.name)).note, en = buildBOM(cfg, null, 'en').parts.find((p) => /^Primary/.test(p.name)).note;
+        const says = /під раму дверцят/.test(uk);
+        if (guides.length !== 4 || says !== /behind the door frame/.test(en) || says !== (top > doorBottom + 1e-9)) badB.push(`${label}:note says=${says} top=${top.toFixed(2)} door=${doorBottom.toFixed(2)}`);
+        if (validateConfig(cfg).valid) { validN++; if (bottom < -1e-9) badB.push(`${label}:below-bottom ${bottom.toFixed(2)}`); }
+        if (says) noted++;
+        if (label === 'default' || label in MODEL_PRESETS) { if (says) badB.push(`${label}:preset-under-door`); }
+      }
+      ok(badB.length === 0 && validN >= 30 && noted >= 3 && noted < gateCfgs.length, `Заслінка primary: пластина й напрямні не нижчі за дно (коректні конфіги); під раму дверцят заходять лише там, де це сказано в нотатці рядка (uk, en); у default і WS-1…WS-10 не заходять (${noted} крайніх конфігів із нотаткою)`, JSON.stringify(badB.slice(0, 4)));
+
+      // (в), (д) 3D = BOM для чотирьох перероблених вузлів (заслінка primary з напрямними, засувка вторинного повітря, стояки, air-wash). BOM округлює до 1 мм.
+      const near1 = (a, b) => Math.abs(a - b) <= 0.0501;
+      const badV = [], badF = [];
+      for (const [label, cfg] of gateCfgs) {
+        const parts = buildBOM(cfg, null, 'uk').parts, row = (n) => parts.find((p) => p.name === n), g = buildStove(cfg).group;
+        const same = (tag, part, w, h, t) => { if (!part || !near1(part.wCm, w) || !near1(part.hCm, h) || (t !== undefined && !near1(part.tCm, t))) badV.push(`${label}:${tag} bom=${part && `${part.wCm}x${part.hCm}`} 3d=${w}x${h}`); };
+        const sh = boxes(find(g, 'airSystems')).find((b) => b.name === 'primaryShutter');
+        same('gate', row('Primary — 2 овальні отвори + заслінка'), sh.w, sh.h, sh.d);
+        const guides = boxes(find(g, 'airSystems')).filter((b) => b.w === 0.9 || b.w === 1.5), gr = row('Напрямні primary-заслінки (Л/П)');
+        if (guides.length !== 4 || gr.qty !== 2 || !guides.every((b) => near1(b.h, gr.hCm)) || Math.max(...guides.map((b) => b.w)) !== gr.wCm || !near1(Math.max(...guides.map((b) => b.d)) + Math.min(...guides.map((b) => b.d)), gr.tCm)) badV.push(`${label}:guides`);
+        const dm = find(g, 'secondaryDamper'); same('damper', row('Засувка вторинного повітря'), dm.geometry.args[0], dm.geometry.args[1], dm.geometry.args[2]);
+        const risers = boxes(find(g, 'secondaryAirPreheat')).filter((b) => b.w === cfg.secondaryAir.channelWidthCm && b.d === cfg.secondaryAir.channelDepthCm), rr = row('Secondary стояки (Л/П)');
+        if (risers.length !== 2 || rr.qty !== 2 || !risers.every((b) => near1(b.h, rr.hCm))) badV.push(`${label}:risers bom=${rr.hCm} 3d=${risers.map((b) => b.h)}`);
+        const wash = boxes(find(g, 'airWashChannel')), [top, back, sl, sr] = wash;
+        const flapM = find(g, 'airWashFlap'), [fw, fh, ft] = flapM.geometry.args, pivot = find(g, 'airWashFlapPivot'), rod = find(g, 'airWashRod');
+        same('shroud-top', row('Air-wash кожух — верх'), top.w, top.d, top.h);
+        same('shroud-wall', row('Air-wash кожух — стінка з боку вогню'), back.w, back.h, back.d);
+        same('shroud-side', row('Air-wash кожух — боки (Л/П)'), sl.d, sl.h, sl.w);
+        if (row('Air-wash кожух — боки (Л/П)').qty !== 2 || sr.d !== sl.d || sr.h !== sl.h || sr.x !== -sl.x) badV.push(`${label}:sides-pair`);
+        same('flap', row('Air-wash заслінка (флоп)'), fw, fh, ft);
+        same('axle', row('Вісь air-wash заслінки (пруток Ø8)'), rod.geometry.args[2], rod.geometry.args[0] * 2, rod.geometry.args[1] * 2);
+        // Короб складається: боки під верхом по його краях, стінка між боками й упритул до них.
+        if (!near1(sr.x + sr.w / 2 - (sl.x - sl.w / 2), top.w) && !near1(sl.x + sl.w / 2 - (sr.x - sr.w / 2), top.w)) badV.push(`${label}:box-width`);
+        if (Math.abs(back.w - (Math.abs(sr.x - sl.x) - sl.w)) > 1e-9) badV.push(`${label}:wall-between-sides`);
+        // (г) Заслінка в будь-якому куті повороту осі (0…90°) не зачіпає верх, стінку, передню панель і боки.
+        const t3 = steel3d(cfg), front = cfg.dimensions.depthCm / 2 - t3, wallZ = back.z + back.d / 2, ceil = top.y - top.h / 2;
+        for (let deg = 0; deg <= 90; deg += 1) {
+          const a = deg * Math.PI / 180;
+          for (const [u, v] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+            const ly = flapM.position.y + u * (fh / 2), lz = flapM.position.z + v * (ft / 2);
+            const y = pivot.position.y + ly * Math.cos(a) - lz * Math.sin(a), z = pivot.position.z + ly * Math.sin(a) + lz * Math.cos(a);
+            if (y > ceil + 1e-9 || z < wallZ - 1e-9 || z > front + 1e-9) badF.push(`${label}:flap@${deg} y=${(y - ceil).toFixed(3)} z=${(z - wallZ).toFixed(3)}/${(front - z).toFixed(3)}`);
+          }
+        }
+        if (!(fw < Math.abs(sr.x - sl.x) - sl.w)) badF.push(`${label}:flap-width`);
+        if ((label === 'default' || label in MODEL_PRESETS) && top.y + top.h / 2 > cfg.dimensions.heightCm - t3) badF.push(`${label}:box-above-lid`);
+      }
+      ok(badV.length === 0, `3D = BOM для перероблених вузлів у ${gateCfgs.length} конфігах: заслінка primary й напрямні, засувка вторинного повітря, стояки, air-wash (верх, стінка, боки, заслінка, вісь)`, JSON.stringify(badV.slice(0, 4)));
+      ok(badF.length === 0, `Air-wash: заслінка повертається 0…90° і не зачіпає верх, стінку, передню панель і боки короба; у default і WS короб під кришкою`, JSON.stringify(badF.slice(0, 4)));
       const sbSrc2 = readFileSync(new URL('../js/stove-builder.js', import.meta.url), 'utf8'), bomSrc2 = readFileSync(new URL('../js/bom.js', import.meta.url), 'utf8');
-      ok(/gateWCm: gateW, gateHCm: gateH \} = primaryOvalLayout\(cfg, steelT\)/.test(sbSrc2) && /plate\(gateW, gateH, steelT \* 0\.7, ductM\)/.test(sbSrc2) && !/ovalX \+ ovalW \* 0\.7/.test(sbSrc2) && !/ovalH \* 2\.6/.test(sbSrc2) && /-gateW \* 0\.5 \+ gateW \* \(cfg\.primaryAir\.openPct \/ 100\)/.test(sbSrc2)
-        && /oval\.gateWCm, oval\.gateHCm, steelCm/.test(bomSrc2) && !/openingW \* 0\.26\) \+ 6/.test(bomSrc2),
-      '3D бере розмір заслінки (gateW, gateH) з primaryOvalLayout, її товщина 0.7 від листа не змінена; BOM бере той самий розмір і товщину листа, старої формули 2*(openingW*0.26)+6 у коді немає');
-      // Числа для REPORT §11 (default, WS-1, WS-10): старий розмір рядка й новий, маса рядка; сталь і площа в підсумках (стара = нова мінус внесок нового
-      // рядка плюс внесок старого; сума береться з неокруглених рядків так само, як у buildBOM: сталь - усі металеві рядки, площа - лише лист, планки й розгортки).
-      const metalOf = (b) => b.parts.filter((p) => /сталь|нерж/.test(p.mat)), cutOf = (b) => metalOf(b).filter((p) => p.kind !== 'purchased');
-      DXF_FACTS.gate = Object.fromEntries(['default', 'ws1', 'ws10'].map((n) => {
-        const cfg = gateCfgs.find(([l]) => l === n)[1], g = bomGeometry(cfg), po = primaryOvalLayout(cfg, g.steelCm), o = oldRow(g), b = buildBOM(cfg, null, 'uk'), row = b.parts.find((p) => /^Primary/.test(p.name));
-        const oldArea = round(o.w * o.h, 1), oldMass = round(oldArea * g.steelCm * 0.00785, 2);
-        // «Було» - версія до фази 4: стара облікова оцінка заслінки й комір 4 мм (тепер 3 мм, як труба).
-        const collar = b.parts.find((p) => /^Комір/.test(p.name)), collarDelta = round(collar.areaCm2 * 0.4 * 0.00785, 2) - collar.massKg;
-        const steelOld = round(metalOf(b).reduce((s, p) => s + p.massKg * p.qty, 0) - row.massKg + oldMass + collarDelta, 1), areaOld = round((cutOf(b).reduce((s, p) => s + p.areaCm2 * p.qty, 0) - row.areaCm2 + oldArea) / 10000, 2);
-        // Маса в штампі SVG-креслення - totals.totalMassKg (сталь + шамот + скло + ізоляція); стара = нова мінус внесок нового рядка плюс внесок старого.
-        const massAll = b.parts.filter((p) => /сталь|нерж|шамот|скло|vermiculite|CFB|вермикуліт/.test(p.mat)).reduce((s, p) => s + p.massKg * p.qty, 0);
-        return [n, { oldW: Math.round(o.w * 10), oldH: Math.round(o.h * 10), newW: Math.round(po.gateWCm * 10), newH: Math.round(po.gateHCm * 10), tMm: round(g.steelMm, 0), oldAreaCm2: oldArea, newAreaCm2: row.areaCm2, oldMass, newMass: row.massKg, steelOld, steelNew: b.totals.steelMassKg, areaOld, areaNew: b.totals.steelAreaM2,
-          tolOld: tolFor(ISO2768_M, Math.max(o.w, o.h) * 10), tolNew: row.tolMm, totalNew: b.totals.totalMassKg, totalChk: round(massAll, 1), totalOld: round(massAll - row.massKg + oldMass + collarDelta, 1) }];
+      ok(['primaryOvalLayout', 'secondaryDamperLayout', 'secondaryRiserLayout', 'airWashLayout'].every((f) => new RegExp(`${f}\\(cfg`).test(sbSrc2) && new RegExp(`${f}\\(cfg`).test(bomSrc2)),
+        '3D і BOM викликають ті самі функції config.js: primaryOvalLayout, secondaryDamperLayout, secondaryRiserLayout, airWashLayout');
+
+      // Овали primary в 3D: висота = ovalH (масштаб циліндра діє до повороту), і отвір не виступає перед передньою панеллю крізь закриту заслінку.
+      const badH = [];
+      for (const [label, cfg] of gateCfgs) {
+        const g = buildStove(cfg).group, po = primaryOvalLayout(cfg, steel3d(cfg)), sh = find(g, 'primaryShutter');
+        const holes = find(g, 'airSystems').children.filter((m) => m.geometry && !(m.geometry instanceof Box) && m.geometry.args[0] === 1 && m.geometry.args[1] === 1);
+        if (holes.length !== 2 || !holes.every((m) => near1(m.scale.x * 2, po.ovalWCm) && near1(m.scale.z * 2, po.ovalHCm) && m.position.z + (m.scale.y * m.geometry.args[2]) / 2 <= sh.position.z - sh.geometry.args[2] / 2 && m.position.y === po.yCm)) badH.push(label);
+      }
+      ok(badH.length === 0, 'Заслінка primary: овали в 3D мають розміри ovalW × ovalH і не виступають крізь заслінку', JSON.stringify(badH.slice(0, 4)));
+      // Нижній упор, смуга-заслінка air-wash, короб під полицею, незалежність від режиму горіння: default і WS-1…WS-10 × 5 режимів × 2 виходи
+      // (кожна піч - шляхом UI: режим, потім designInternals).
+      const modeCfgs = [...matrixCfgs];
+      for (const mode of OPERATION_MODES) for (const outlet of ['top', 'rear']) {
+        const c0 = applyModePreset(normalizeConfig(clone(defaultConfig)), mode);
+        c0.chimney.outlet = outlet;
+        modeCfgs.push({ pn: 'default', mode, outlet, label: `default/${mode}/${outlet}`, cfg: designInternals(normalizeConfig(c0)) });
+      }
+      const modeTotal = (Object.keys(MODEL_PRESETS).length + 1) * 5 * 2;
+      const badS = [], badW = [], badH2 = [];
+      for (const { label, cfg } of modeCfgs) {
+        const parts = buildBOM(cfg, null, 'uk').parts, partsEn = buildBOM(cfg, null, 'en').parts, row = (n) => parts.find((p) => p.name === n);
+        const closed = clone(cfg); closed.primaryAir.openPct = 0;
+        const g = buildStove(closed).group, air = boxes(find(g, 'airSystems'));
+        // Упор: рядок BOM (планка, з листа не ріжеться) і меш у 3D того самого розміру.
+        const stopRows = parts.filter((p) => p.name === 'Упор primary-заслінки (нижній)'), sr0 = stopRows[0], stops = air.filter((b) => b.name === 'primaryStop');
+        if (stopRows.length !== 1 || stops.length !== 1) { badS.push(`${label}:count bom=${stopRows.length} 3d=${stops.length}`); continue; }
+        const stop = stops[0], sh = air.find((b) => b.name === 'primaryShutter'), spacers = air.filter((b) => b.w === 0.9);
+        if (sr0.qty !== 1 || sr0.kind !== 'bar' || sr0.cutFromSheet || partsEn[sr0.no - 1].name !== 'Primary gate bottom stop') badS.push(`${label}:row`);
+        if (!near1(sr0.wCm, stop.w) || !near1(sr0.hCm, stop.h) || !near1(sr0.tCm, stop.d)) badS.push(`${label}:size bom=${sr0.wCm}x${sr0.hCm}x${sr0.tCm} 3d=${stop.w}x${stop.h}x${stop.d}`);
+        // Впритул під закритою пластиною, під нею по ширині й по товщині (інакше пластина проходить повз), між прокладками напрямних.
+        if (Math.abs((stop.y + stop.h / 2) - (sh.y - sh.h / 2)) > 1e-9) badS.push(`${label}:gap ${((sh.y - sh.h / 2) - (stop.y + stop.h / 2)).toFixed(3)}`);
+        if (stop.x !== 0 || stop.w < sh.w || !(stop.z - stop.d / 2 <= sh.z - sh.d / 2 && stop.z + stop.d / 2 >= sh.z + sh.d / 2)) badS.push(`${label}:not-under-plate`);
+        if (spacers.length !== 2 || !spacers.every((b) => Math.abs(b.x) - b.w / 2 >= stop.w / 2 - 1e-9)) badS.push(`${label}:into-guides`);
+        // Не перекриває отворів: його верх нижче обох еліпсів, що ріжуться (від 5 мм), і не нижче дна печі.
+        const ovals = partsEn.find((p) => /below door/.test(p.name)).features.filter((f) => f.key === 'primaryOval');
+        if (ovals.length !== 2 || !ovals.every((o) => o.cyMm - o.ryMm - (stop.y + stop.h / 2) * 10 >= 5)) badS.push(`${label}:over-holes`);
+        if (stop.y - stop.h / 2 < 0) badS.push(`${label}:below-bottom ${(stop.y - stop.h / 2).toFixed(2)}`);
+        // Упор нерухомий: з відкритою заслінкою він там само.
+        const opened = clone(cfg); opened.primaryAir.openPct = 100;
+        const stop100 = boxes(find(buildStove(opened).group, 'airSystems')).find((b) => b.name === 'primaryStop');
+        if (!stop100 || stop100.y !== stop.y || stop100.x !== stop.x || stop100.z !== stop.z) badS.push(`${label}:stop-moves`);
+
+        // Заслінка air-wash: щонайменше 2 мм зазору до боків короба з кожного боку (3D і BOM), на 5 мм ширша за щілину з кожного боку.
+        const full = clone(cfg); full.airWash.intakePct = 100;
+        const fg = buildStove(full).group, wg = find(fg, 'airWashChannel'), [top, , sl, sr] = boxes(wg);
+        const flapM = find(fg, 'airWashFlap'), fw = flapM.geometry.args[0], slotW = find(fg, 'airWashSlot').geometry.args[0];
+        const inner = Math.abs(sr.x - sl.x) - sl.w;
+        if (!((inner - fw) / 2 >= 0.2 - 1e-9) || Math.abs(fw - slotW - 1) > 1e-9) badW.push(`${label}:3d inner=${inner.toFixed(3)} flap=${fw.toFixed(3)} slot=${slotW.toFixed(3)}`);
+        const rTop = row('Air-wash кожух — верх'), rWall = row('Air-wash кожух — стінка з боку вогню'), rSide = row('Air-wash кожух — боки (Л/П)'), rFlap = row('Air-wash заслінка (флоп)');
+        if (!(rWall.wCm - rFlap.wCm >= 0.4 - 0.101) || !(rTop.wCm - 2 * rSide.tCm - rFlap.wCm >= 0.4 - 0.101)) badW.push(`${label}:bom wall=${rWall.wCm} top=${rTop.wCm} flap=${rFlap.wCm}`);
+        if (Math.abs(find(fg, 'airWashFlapPivot').rotation.x - Math.PI / 2) > 1e-9 || !(rFlap.hCm < rWall.hCm) || !(top.y > find(fg, 'airWashRod').position.y)) badW.push(`${label}:height`);
+
+        // Короб (усі пластини й флоп) не вищий за нижню грань димової полиці.
+        const hood = find(g, 'smokeHood'), hoodBottom = hood.position.y - hood.geometry.args[1] / 2;
+        const shroud = boxes(find(g, 'airWashChannel')).slice(0, 4), boxTop = Math.max(...shroud.map((b) => b.y + b.h / 2));
+        if (shroud.length !== 4 || !(boxTop < hoodBottom)) badH2.push(`${label}:box=${boxTop.toFixed(2)} hood=${hoodBottom.toFixed(2)}`);
+      }
+      const nCfg = `${modeCfgs.length} конфігів (default і WS-1…WS-10 × 5 режимів × 2 виходи)`;
+      ok(modeCfgs.length === modeTotal && badS.length === 0, `Упор primary-заслінки: є в BOM і 3D, впритул під закритою пластиною, між напрямними, не перекриває овалів, не нижче дна, нерухомий - ${nCfg}`, JSON.stringify(badS.slice(0, 4)));
+      ok(modeCfgs.length === modeTotal && badW.length === 0, `Air-wash: заслінка ширша за щілину на 5 мм з боку й коротша за внутрішню ширину короба щонайменше на 2 мм з боку (3D і BOM), 100 % = поворот осі на 90° - ${nCfg}`, JSON.stringify(badW.slice(0, 4)));
+      ok(modeCfgs.length === modeTotal && badH2.length === 0, `Air-wash: короб не перетинає димову полицю - ${nCfg}`, JSON.stringify(badH2.slice(0, 4)));
+      // Деталі заслінок і air-wash не залежать від режиму горіння: та сама піч, 5 режимів перемикачем UI (applyModePreset + designInternals).
+      const badM = []; let rowsSeen = 0;
+      const damperRows = (c, l) => buildBOM(c, null, l).parts.filter((p) => /^Primary|^Напрямні primary|^Упор primary|^Primary gate|^Засувка вторинного|^Secondary air damper|^Air-wash|^Вісь air-wash/.test(p.name) || p.features.some((f) => /^airWash/.test(f.key)))
+        .map((p) => JSON.stringify([p.no, p.name, p.kind, p.qty, p.wCm, p.hCm, p.tCm, p.massKg, p.cutFromSheet, p.note, p.features]));
+      for (const pn of ['default', ...Object.keys(MODEL_PRESETS)]) {
+        const start = modeCfgs.find((m) => m.pn === pn && m.mode === 'medium' && m.outlet === 'top').cfg;
+        const byMode = OPERATION_MODES.map((mode) => designInternals(applyModePreset(clone(start), mode)));
+        for (const l of ['uk', 'en']) {
+          const sets = byMode.map((c) => damperRows(c, l));
+          rowsSeen = sets[0].length;
+          if (sets[0].length !== 13 || !sets.every((v) => JSON.stringify(v) === JSON.stringify(sets[0]))) badM.push(`${pn}/${l}:${sets.map((v) => v.length)}`);
+        }
+      }
+      ok(OPERATION_MODES.length === 5 && badM.length === 0, `BOM заслінок і air-wash (${rowsSeen} рядків, серед них панель над дверима й боковини з отворами: номер, розмір, маса, нотатка, отвори) однаковий у всіх 5 режимах горіння - default і WS-1…WS-10, uk і en`, JSON.stringify(badM.slice(0, 4)));
+
+      // ======== Вимоги власника до air-wash: щілина 20 мм, два упорні кільця, ширина = скло + 2 см; дверцята без скла - без air-wash ========
+      {
+        const codesOf = (c) => { const v = validateConfig(c); return [...v.errors, ...v.warnings].map((i) => i.code); };
+        const eps = 1e-6, countArrows = (root) => { let n = 0; root.traverse((m) => { if (m instanceof Arrow) n++; }); return n; };
+        const partsOf = (c, l = 'uk') => buildBOM(c, null, l).parts;
+
+        // (1) Щілина 2 см і ширина = скло + по 1 см; короб уміщується між боковинами; відведена на 90° заслінка не впирається в стінку (3D).
+        const badW = [], badFit = [], badBack = [];
+        for (const [label, cfg] of gateCfgs) {
+          const st = steel3d(cfg), a = airWashLayout(cfg, st), pane = doorGlassSize(cfg, st), W = cfg.dimensions.widthCm;
+          const clamped = a.topWCm >= W - 2 * st - 2 * 0.2 - eps;
+          if (!(a.slotHCm === 2 && (Math.abs(a.slotWCm - (pane.wCm + 2)) < eps || (clamped && a.slotWCm < pane.wCm + 2)))) badW.push(`${label}:${a.slotWCm}/${pane.wCm}`);
+          if (!(a.topWCm <= W - 2 * st - 2 * 0.2 + eps && a.slotWCm < a.topWCm)) badFit.push(`${label}:${a.topWCm}/${W}`);
+          const open = clone(cfg); open.airWash.intakePct = 100;
+          const g = buildStove(open).group, wg = find(g, 'airWashChannel'), back = boxes(wg)[1], pivot = find(g, 'airWashFlapPivot'), flap = find(g, 'airWashFlap');
+          const ang = pivot.rotation.x, [, fh, ft] = flap.geometry.args;
+          let zMin = Infinity;
+          for (const ly of [-fh / 2, fh / 2]) for (const lz of [-ft / 2, ft / 2]) zMin = Math.min(zMin, pivot.position.z + (flap.position.y + ly) * Math.sin(ang) + (flap.position.z + lz) * Math.cos(ang));
+          const gap = zMin - (back.z + back.d / 2);
+          if (!(Math.abs(ang - Math.PI / 2) < eps && gap >= 0.2 - eps)) badBack.push(`${label}:${gap.toFixed(3)}`);
+        }
+        ok(AIR_WASH_SLOT_H_CM === 2 && badW.length === 0, `Air-wash: щілина 20 мм заввишки, завширшки як скло + 10 мм з кожного боку (вужча лише коли не вміщується в топку) - ${gateCfgs.length} конфігів`, JSON.stringify(badW.slice(0, 4)));
+        ok(badFit.length === 0, `Air-wash: короб уміщується між боковинами печі з зазором від 2 мм і ширший за щілину - ${gateCfgs.length} конфігів`, JSON.stringify(badFit.slice(0, 4)));
+        ok(badBack.length === 0, `Air-wash 3D: при 100 % заслінка відведена на 90° і не доходить до стінки кожуха щонайменше на 2 мм - ${gateCfgs.length} конфігів, включно з мілкими печами`, JSON.stringify(badBack.slice(0, 4)));
+        const presetW = ['default', ...Object.keys(MODEL_PRESETS)].map((n) => { const c = cases[n], st = steel3d(c); return airWashLayout(c, st).slotWCm - doorGlassSize(c, st).wCm; });
+        ok(presetW.every((v) => Math.abs(v - 2) < eps), 'Air-wash: у default і WS-1…WS-10 щілина рівно на 20 мм ширша за скло (обмеження топки не спрацьовує)', JSON.stringify(presetW));
+        const glassRow = partsOf(cases.default).find((p) => p.name === 'Скло дверцят'), pane0 = doorGlassSize(cases.default, steel3d(cases.default));
+        const leafGlass = find(buildStove(cases.default).group, 'doorGlass');
+        ok(glassRow.wCm === pane0.wCm && glassRow.hCm === pane0.hCm && leafGlass && leafGlass.geometry.args[0] === pane0.wCm && leafGlass.geometry.args[1] === pane0.hCm,
+          'Розмір скла в BOM і 3D - той самий doorGlassSize, що задає ширину щілини', JSON.stringify([glassRow.wCm, glassRow.hCm, pane0]));
+
+        // (2) Два упорні кільця: покупні в BOM, меші 'airWashCollar' на осі всередині короба, осьовий люфт не більше 1 мм з боку, у DXF не ріжуться.
+        const badC = [];
+        for (const [label, cfg] of gateCfgs) {
+          const uk = partsOf(cfg).filter((p) => p.name === 'Air-wash упорні кільця осі'), g = buildStove(cfg).group, wg = find(g, 'airWashChannel');
+          const rings = wg.children.filter((m) => m.name === 'airWashCollar'), rod = find(g, 'airWashRod'), flap = find(g, 'airWashFlap'), [, , sl, sr] = boxes(wg);
+          if (!(uk.length === 1 && uk[0].qty === 2 && uk[0].kind === 'purchased' && !uk[0].cutFromSheet && rings.length === 2)) { badC.push(`${label}:rows=${uk.length} rings=${rings.length}`); continue; }
+          const washZ = cfg.dimensions.depthCm / 2 - steel3d(cfg);
+          for (const r of rings) {
+            const side = r.position.x < 0 ? sl : sr, wid = r.geometry.args[2], rad = r.geometry.args[0];
+            const toSide = Math.abs(side.x) - side.w / 2 - (Math.abs(r.position.x) + wid / 2);
+            const toFlap = Math.abs(r.position.x) - wid / 2 - (Math.abs(flap.position.x) + flap.geometry.args[0] / 2);
+            if (!(toSide > 0 && toSide <= 0.1 + eps && toFlap > 0 && Math.abs(r.position.y - rod.position.y) < eps && Math.abs(r.position.z - rod.position.z) < eps && Math.abs(r.rotation.z - Math.PI / 2) < eps && Math.abs(2 * rad - 1.2) < eps && Math.abs(wid - 0.6) < eps && r.position.z + rad < washZ)) badC.push(`${label}:side=${toSide.toFixed(3)} flap=${toFlap.toFixed(3)}`);
+          }
+        }
+        ok(badC.length === 0, `Air-wash: два упорні кільця (Ø8/Ø12 × 6 мм) на осі між торцями заслінки й боками короба, люфт не більше 1 мм з боку, не торкаються панелі - BOM і 3D, ${gateCfgs.length} конфігів`, JSON.stringify(badC.slice(0, 4)));
+        const ringUk = partsOf(cases.default).find((p) => p.name === 'Air-wash упорні кільця осі'), ringEn = partsOf(cases.default, 'en').find((p) => p.name === 'Air-wash axle stop collars');
+        ok(ringUk && ringEn && /отвір Ø8, зовні Ø12, ширина 6 мм, зі стопорним гвинтом/.test(ringUk.note) && /bore D8, outer D12, width 6 mm, set screw/.test(ringEn.note),
+          'BOM: нотатка кілець називає отвір Ø8, зовні Ø12, ширину 6 мм і стопорний гвинт (uk, en)', JSON.stringify([ringUk && ringUk.note, ringEn && ringEn.note]));
+
+        // (3) Передня панель: бічні смуги до верху отвору, «над дверима» на всю ширину; площа металу = панель мінус отвір; 3D = BOM.
+        const badP = [];
+        for (const [label, cfg] of gateCfgs) {
+          const o = doorOpening(cfg, steel3d(cfg)), W = cfg.dimensions.widthCm, H = cfg.dimensions.heightCm, p = partsOf(cfg, 'en');
+          const front = p.filter((q) => /^Front panel/.test(q.name)), side = front.find((q) => /side/.test(q.name)), above = front.find((q) => /above/.test(q.name));
+          const area = front.reduce((a, q) => a + q.qty * q.wCm * q.hCm, 0), pieces = boxes(find(buildStove(cfg).group, 'frontPanel'));
+          const area3d = pieces.reduce((a, b) => a + b.w * b.h, 0);
+          if (!(side && above && Math.abs(side.hCm - o.openingTop) <= 0.05 + eps && Math.abs(above.wCm - W) <= 0.05 + eps && Math.abs(area - (W * H - o.openingW * o.openingH)) < 0.01 * W + 0.01 * H && Math.abs(area3d - (W * H - o.openingW * o.openingH)) < eps * W * H)) badP.push(`${label}:${area.toFixed(1)}/${(W * H - o.openingW * o.openingH).toFixed(1)}`);
+        }
+        ok(badP.length === 0, `Передня панель: бічні до верху отвору, «над дверима» на всю ширину печі, площа = панель мінус отвір (BOM і 3D) - ${gateCfgs.length} конфігів`, JSON.stringify(badP.slice(0, 4)));
+
+        // (4) Дверцята без скла: нічого від air-wash у BOM, DXF, швах і 3D; замість скла - суцільна панель.
+        const noGlass = (c, mode) => { const x = clone(c); x.door.glass = false; if (mode) applyModePreset(x, mode); return designInternals(normalizeConfig(x), { keepBaffle: true }); };
+        const bases = ['default', ...Object.keys(MODEL_PRESETS)].map((n) => [n, cases[n]]);
+        const badN = [], badN3 = [], badNP = [];
+        for (const [label, base] of bases) for (const mode of OPERATION_MODES) {
+          const c = noGlass(base, mode), st = steel3d(c), pane = doorGlassSize(c, st), id = `${label}/${mode}`;
+          for (const l of ['uk', 'en']) {
+            const p = partsOf(c, l), solid = p.filter((q) => q.name === (l === 'uk' ? 'Дверцята — суцільна панель' : 'Door — solid panel'));
+            if (p.some((q) => /air.?wash|Скло дверцят|Door glass/i.test(`${q.name} ${q.note}`) || q.features.some((f) => /^airWash/.test(f.key)))) badN.push(`${id}/${l}:air-wash row`);
+            if (!(solid.length === 1 && solid[0].qty === 1 && solid[0].kind === 'sheet' && solid[0].cutFromSheet && solid[0].wCm === pane.wCm && solid[0].hCm === pane.hCm && Math.abs(solid[0].tCm - st) < eps)) badN.push(`${id}/${l}:panel`);
+          }
+          const en = partsOf(c, 'en'), dxf = buildDXFExport(c), solidNo = en.find((q) => q.name === 'Door — solid panel')?.no;
+          const placed = dxf.layout.sheets.flatMap((s) => s.placements.map((q) => q.no));
+          if (/air.?wash/i.test(dxf.text) || !placed.includes(solidNo) || dxf.layout.warnings.length) badN.push(`${id}:dxf`);
+          if (Object.keys(buildWeldPlan(c).byPart).some((n) => /air.?wash/i.test(n)) || buildFitPlan(c).rows.some((r) => r.key === 'glass')) badN.push(`${id}:weld/fit`);
+          const g = buildStove(c).group, names = []; g.traverse((n) => names.push(n.name));
+          const panel = find(g, 'doorPanel'), withG = clone(c); withG.door.glass = true;
+          const gg = buildStove(withG).group;
+          if (names.some((n) => /^airWash|^doorGlass$/.test(n)) || !panel || panel.geometry.args[0] !== pane.wCm || panel.geometry.args[1] !== pane.hCm || countArrows(gg) - countArrows(g) !== 2) badN3.push(id);
+          const r = PhysicsModel.evaluate(c), m = r.metrics;
+          if (!(m.airWashOpeningAreaCm2 === 0 && m.airWashVelocityMs === 0 && m.airWashPreheatC === 0 && r.breakdown.airWashCoverage === 0) || r.warnings.some((w) => /^AIRWASH_|^DIRTY_GLASS$/.test(w.code)) || codesOf(c).some((k) => /^AIRWASH_/.test(k))) badNP.push(`${id}:${m.airWashOpeningAreaCm2}/${m.airWashVelocityMs}/${m.airWashPreheatC}`);
+          const other = clone(c); Object.assign(other.airWash, { intakePct: 95, gapCm: 4, slotWidthPct: 100, preheatLengthCm: 120 });
+          if (JSON.stringify(PhysicsModel.evaluate(other).metrics) !== JSON.stringify(m)) badNP.push(`${id}:slider`);
+        }
+        const nBase = `default і WS-1…WS-10 × 5 режимів`;
+        ok(badN.length === 0, `Дверцята без скла: у BOM (uk, en), DXF, швах і посадках немає скла й жодного air-wash; є «Дверцята — суцільна панель» розміру скла зі сталі листа печі, вона в розкладці - ${nBase}`, JSON.stringify(badN.slice(0, 4)));
+        ok(badN3.length === 0, `Дверцята без скла, 3D: немає жодного вузла airWash* й скла, є суцільна панель, прибрано дві стрілки потоку air-wash - ${nBase}`, JSON.stringify(badN3.slice(0, 4)));
+        ok(badNP.length === 0, `Дверцята без скла, фізика: площа, швидкість, підігрів і покриття air-wash = 0, немає AIRWASH_* і DIRTY_GLASS, слайдери air-wash нічого не міняють - ${nBase}`, JSON.stringify(badNP.slice(0, 4)));
+        const tune = noGlass(cases.default); tune.airWash.intakePct = 33;
+        const fit = fitAirToPhi(tune), fitG = fitAirToPhi(cases.default);
+        ok(fit.washIntakePct === 33 && fit.primaryPct >= 15 && fitG.washIntakePct % 10 === 0, 'Дверцята без скла: тюнер Φ не крутить air-wash (значення лишається), підбирає primary й secondary', JSON.stringify([fit, fitG.washIntakePct]));
+        const wide = noGlass(cases.default); wide.airWash.channelWidthCm = 40;
+        const wideG = clone(wide); wideG.door.glass = true;
+        ok(!codesOf(wide).includes('AIRWASH_CHANNEL_WIDE') && codesOf(wideG).includes('AIRWASH_CHANNEL_WIDE') && airWashLayout(wide, steel3d(wide)) === null && airWashLayout(wideG, steel3d(wideG)) !== null,
+          'Дверцята без скла: airWashLayout = null і валідатор не згадує ширину каналу air-wash (зі склом той самий конфіг її згадує)', JSON.stringify([codesOf(wide), codesOf(wideG)]));
+
+        // (5) Прапорець не губиться: normalizeConfig, пресети, режими, автопроєкт, імпорт файлу, посилання, збереження, знімок для журналу.
+        const norm = (v) => { const c = clone(defaultConfig); if (v === undefined) delete c.door.glass; else c.door.glass = v; return normalizeConfig(c).door.glass; };
+        ok(defaultConfig.door.glass === true && [undefined, true, 'false', 0, null].every((v) => norm(v) === true) && norm(false) === false && hasDoorGlass({}) && !hasDoorGlass({ door: { glass: false } }),
+          'door.glass: типово true; вимикає лише явне false (старі конфіги без поля - зі склом)');
+        const off = clone(defaultConfig); off.door.glass = false;
+        const kept = {
+          preset: applyModelPreset(normalizeConfig(clone(off)), 'ws3').door.glass,
+          mode: applyModePreset(normalizeConfig(clone(off)), 'high').door.glass,
+          design: designInternals(normalizeConfig(clone(off))).door.glass,
+          file: applyImported(normalizeConfig(clone(defaultConfig)), parseConfigText(JSON.stringify(off)).patch).door.glass,
+          link: applyImported(normalizeConfig(clone(defaultConfig)), parseShareValue(encodeConfig(off)).patch).door.glass,
+          bootLink: bootState({ hash: '#config=' + encodeConfig(off), storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } }).config.door.glass,
+          stored: bootState({ storage: { getItem: (k) => (k === STORAGE_KEY ? JSON.stringify(off) : null), setItem: () => {}, removeItem: () => {} } }).config.door.glass,
+          snapshot: configSnapshot(off).door.glass,
+        };
+        ok(Object.values(kept).every((v) => v === false), 'door.glass = false переживає пресет моделі, режим, автопроєкт, імпорт файлу, посилання, збережений проєкт і знімок журналу', JSON.stringify(kept));
+
+        // REPORT: числа про дверцята без скла (§5 і §7) перераховуються з коду.
+        {
+          const doc = readFileSync(new URL('../REPORT.md', import.meta.url), 'utf8').replace(/\s+/g, ' '), nm = (v, d) => v.toFixed(d).replace('.', ',');
+          const withG = designInternals(normalizeConfig(clone(defaultConfig))), woG = designInternals(normalizeConfig(off)), b = buildBOM(woG, null, 'uk'), t = b.totals;
+          const cut = b.parts.filter((p) => p.cutFromSheet), pcs = cut.reduce((a, p) => a + p.qty, 0), pane = b.parts.find((p) => p.name === 'Дверцята — суцільна панель');
+          const bom5 = doc.includes(`(${pane.wCm * 10} × ${pane.hCm * 10} × ${pane.tCm * 10} мм, сталь листа печі)`) && doc.includes(`метал ≈${nm(t.steelMassKg, 1)} кг, скло 0, разом ≈${nm(t.totalMassKg, 1)} кг, площі ≈${nm(t.steelAreaM2, 2)} і ≈${nm(t.cutAreaM2, 2)} м², шви ≈${nm(t.weldMeters, 1)} м; ${b.parts.length} рядків, ${t.partCount} деталей, покупних ${t.purchasedCount}; з листа йде ${cut.length} рядків (${pcs} заготовки)`) && t.glassMassKg === 0;
+          ok(bom5, 'REPORT §5: рядок про дверцята без скла (панель, маса, площі, шви, рядки, деталі, заготовки) збігається з buildBOM', JSON.stringify([t, cut.length, pcs]));
+          const ratios = [], lean = [];
+          for (const pn of Object.keys(MODEL_PRESETS)) for (const mode of OPERATION_MODES) {
+            // як у застосунку: перемикання режиму перепідбирає внутрішню геометрію (designInternals) - і зі склом, і без нього
+            const a = designInternals(applyModePreset(clone(cases[pn]), mode)), x = clone(cases[pn]); x.door.glass = false;
+            const c = designInternals(applyModePreset(x, mode)), ra = PhysicsModel.evaluate(a), rc = PhysicsModel.evaluate(c);
+            ratios.push(rc.metrics.heatOutputKw / ra.metrics.heatOutputKw);
+            if (mode === 'high' && rc.warnings.some((w) => w.code === 'MIX_LEAN') && !ra.warnings.some((w) => w.code === 'MIX_LEAN')) lean.push(pn);
+          }
+          const kwG = PhysicsModel.evaluate(withG).metrics.heatOutputKw, kwN = PhysicsModel.evaluate(woG).metrics.heatOutputKw;
+          const range = `${Math.round(Math.min(...ratios) * 100)}–${Math.round(Math.max(...ratios) * 100)} % від печі зі склом`;
+          ok(doc.includes(`потужність за моделлю ${nm(kwN, 2)} кВт проти ${nm(kwG, 2)}`) && doc.includes(range) && lean.length === 10 && doc.includes('у режимі high без скла в усіх 10 пресетах з\'являється `MIX_LEAN`'),
+            'REPORT §7: потужність без скла (default medium і діапазон по 10 пресетах × 5 режимів) та MIX_LEAN у high збігаються з моделлю', JSON.stringify([kwG, kwN, range, lean.length]));
+        }
+
+        // (6) UI: прапорець у секції дверцят з обробником, тексти uk і en, без скла вимкнені повзунок air-wash і «як вторинне повітря».
+        const rd = (f) => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/\r\n/g, '\n'), html = rd('../index.html'), app = rd('../js/app.js');
+        const keys = ['doorGlass', 'doorGlassHint', 'intakeNoteNoWash', 'phiRichNoWash', 'phiLeanNoWash'];
+        ok(/id="doorHingeSide"[\s\S]{0,200}<input type="checkbox" id="doorGlass"><label for="doorGlass" data-i18n="doorGlass">Скло у дверцятах<\/label><\/div>\s*<div class="hint" data-i18n="doorGlassHint">/.test(html)
+          && /getElementById\('doorGlass'\)\.addEventListener\('change'[\s\S]{0,200}config\.door\.glass = e\.target\.checked; saveConfig\(config\);[\s\S]{0,120}rebuildStove\(\); renderPhysics\(\)/.test(app)
+          && /for \(const id of \['airWashIntakePct', 'washAsSecondary'\]\) document\.getElementById\(id\)\.disabled = !glass;/.test(app) && /syncGlass\(\);\s*renderModeHint\(\);/.test(app)
+          && /hasDoorGlass\(config\) \? ` · air-wash /.test(app),
+          'UI: прапорець «Скло у дверцятах» у секції дверцят з обробником; без скла повзунок air-wash вимкнений, а рядок режиму його не показує');
+        ok(['uk', 'en'].every((l) => keys.every((k) => typeof STR[l][k] === 'string' && STR[l][k].length > 5) && !/air-wash/i.test(STR[l].phiRichNoWash + STR[l].phiLeanNoWash))
+          && PROD_TXT && keys.every((k) => STR.uk[k] !== STR.en[k]),
+          'i18n: нові ключі є в обох словниках, поради Φ без скла не пропонують крутити air-wash', JSON.stringify(keys));
+
+        // (7) Без скла не лишається вимір і колір скла: слайдери вимкнені, T скла немає в підсумку й немає TB_TEMP_ORDER.
+        const hot = { ...defaultConfig.testBurn, glassTempC: 600, stoveTopTempC: 300 };
+        const tbCodes = (opts) => checkTestBurnPlausibility(computeTestBurnCore(PhysicsModel.evaluate(cases.default), hot), opts).map((i) => i.code);
+        ok(tbCodes().includes('TB_TEMP_ORDER') && tbCodes({ hasGlass: true }).includes('TB_TEMP_ORDER') && !tbCodes({ hasGlass: false }).includes('TB_TEMP_ORDER')
+          && /checkTestBurnPlausibility\(r, \{ hasGlass: hasDoorGlass\(config\) \}\)/.test(app)
+          && /for \(const id of \['glassColor', 'glassTempC'\]\) document\.getElementById\(id\)\.disabled = !glass;/.test(app)
+          && /const userTemps = USER_TEMPS\.filter\(\(row\) => row\.key !== 'glass' \|\| hasDoorGlass\(config\)\);/.test(app),
+          'Дверцята без скла: колір і вимір T скла вимкнені, T скла немає в підсумку Test Burn і немає TB_TEMP_ORDER', JSON.stringify([tbCodes(), tbCodes({ hasGlass: false })]));
+
+        // (8) Короб, що не вміщується (димова полиця зверху, бафль знизу), - не мовчки: зауваження валідатора uk і en.
+        const clash = (preset, dh, glass = true) => {
+          let c = normalizeConfig(clone(defaultConfig));
+          if (preset) c = applyModelPreset(c, preset);
+          if (dh) { c.door.heightCm = dh; c.door.preferredHeightCm = dh; }
+          c.door.glass = glass;
+          return codesOf(designInternals(c)).filter((k) => /^AIRWASH_HITS_/.test(k)).join();
+        };
+        const range = (preset, code, glass = true) => Array.from({ length: 51 }, (_, i) => i + 20).filter((dh) => clash(preset, dh, glass).includes(code));
+        const lowDef = range(null, 'AIRWASH_HITS_BAFFLE'), highDef = range(null, 'AIRWASH_HITS_SHELF'), highWs1 = range('ws1', 'AIRWASH_HITS_SHELF');
+        const quiet = [null, ...Object.keys(MODEL_PRESETS)].every((p) => clash(p, 0) === '');
+        ok(quiet && lowDef.join() === '20,21,22' && highDef[0] === 56 && highWs1[0] === 24 && range(null, 'AIRWASH_HITS_', false).length === 0
+          && ['uk', 'en'].every((l) => ['AIRWASH_HITS_SHELF', 'AIRWASH_HITS_BAFFLE'].every((k) => /20/.test(VALIDATION_TXT[l][k]({ door: 20 })))),
+          'Air-wash: короб у бафлі чи димовій полиці дає зауваження AIRWASH_HITS_*; default і WS-1…WS-10 з їхніми дверцятами та піч без скла - без них', JSON.stringify([quiet, lowDef, highDef[0], highWs1[0]]));
+      }
+
+      // ======== Air-wash: щілина в панелі над дверцятами, заслінка на осі крізь боковини, ручка праворуч (рішення власника за фото прототипу) ========
+      // Усе нижче міряється по 3D (меші й поворот осі), а не по числах airWashLayout; BOM / DXF звіряються з тими самими мешами.
+      {
+        // Світові (відносно корпусу) межі всіх мешів-коробок і циліндрів вузла; поворот меша враховано лише навколо X (бафль) і Z/X циліндрів.
+        const aabb = (root, skip = []) => {
+          const out = [];
+          const walk = (n, ox, oy, oz) => {
+            if (skip.includes(n.name)) return;
+            const x = ox + n.position.x, y = oy + n.position.y, z = oz + n.position.z, g = n.geometry;
+            if (g instanceof Box) {
+              const [w, h, d] = g.args, c = Math.abs(Math.cos(n.rotation.x)), sn = Math.abs(Math.sin(n.rotation.x));
+              out.push({ n, name: n.name, x0: x - w / 2, x1: x + w / 2, y0: y - (h * c + d * sn) / 2, y1: y + (h * c + d * sn) / 2, z0: z - (h * sn + d * c) / 2, z1: z + (h * sn + d * c) / 2 });
+            }
+            for (const k of n.children) walk(k, n === root ? 0 : x, n === root ? 0 : y, n === root ? 0 : z);
+          };
+          walk(root, 0, 0, 0);
+          return out;
+        };
+        const meet = (a, b) => a.x0 < b.x1 - 1e-6 && a.x1 > b.x0 + 1e-6 && a.y0 < b.y1 - 1e-6 && a.y1 > b.y0 + 1e-6 && a.z0 < b.z1 - 1e-6 && a.z1 > b.z0 + 1e-6;
+        // Відстань від внутрішньої грані передньої панелі (z = washZ) вздовж -Z до заслінки; Infinity - промінь її не зустрічає.
+        const rayToFlap = (g, x, y, washZ) => {
+          const pivot = find(g, 'airWashFlapPivot'), flap = find(g, 'airWashFlap'), a = pivot.rotation.x, c = Math.cos(a), sn = Math.sin(a);
+          const toLocal = (py, pz) => [py * c + pz * sn, -py * sn + pz * c];
+          const [oy, oz] = toLocal(y - pivot.position.y, washZ - pivot.position.z), [dy, dz] = toLocal(0, -1);
+          const [fw, fh, ft] = flap.geometry.args;
+          let t0 = -1e-6, t1 = Infinity;
+          for (const [o, d, lo, hi] of [[x - pivot.position.x, 0, flap.position.x - fw / 2, flap.position.x + fw / 2], [oy, dy, flap.position.y - fh / 2, flap.position.y + fh / 2], [oz, dz, flap.position.z - ft / 2, flap.position.z + ft / 2]]) {
+            if (Math.abs(d) < 1e-12) { if (o < lo - 1e-9 || o > hi + 1e-9) return Infinity; continue; }
+            const a1 = (lo - o) / d, a2 = (hi - o) / d;
+            t0 = Math.max(t0, Math.min(a1, a2)); t1 = Math.min(t1, Math.max(a1, a2));
+          }
+          return t0 <= t1 + 1e-9 ? Math.max(0, t0) : Infinity;
+        };
+        const badSlot = [], badShut = [], badAxle = [], badRodHit = [], badOut = [], badDxf = [], facts = { gapMm: Infinity, mm: [] };
+        for (const { label, cfg } of modeCfgs) {
+          const at = (pct, shields = false) => { const c = clone(cfg); c.airWash.intakePct = pct; c.visibility.shields = shields; return buildStove(c).group; };
+          const g = at(0), t = steel3d(cfg), washZ = cfg.dimensions.depthCm / 2 - t, w = cfg.dimensions.widthCm, h = cfg.dimensions.heightCm, d = cfg.dimensions.depthCm;
+          const slot = find(g, 'airWashSlot'), [sw, sh, st] = slot.geometry.args, sx0 = slot.position.x - sw / 2, sx1 = slot.position.x + sw / 2, sy0 = slot.position.y - sh / 2, sy1 = slot.position.y + sh / 2;
+          // (1) Щілина: наскрізь у передній панелі, вище дверцят щонайменше на 8 мм, у межах деталі «панель над дверима» й короба.
+          const pivot = find(g, 'doorPivot'), leaf = pivot.children[0];
+          const doorTop = Math.max(...boxes(leaf).map((b) => pivot.position.y + leaf.position.y + b.y + b.h / 2));
+          facts.gapMm = Math.min(facts.gapMm, Math.round((sy0 - doorTop) * 100) / 10);
+          const over = boxes(find(g, 'frontPanel')).filter((b) => b.x === 0).reduce((a, b) => (b.y > a.y ? b : a), { y: -1 });
+          const wg = find(g, 'airWashChannel'), [top, , sl, sr] = boxes(wg);
+          const boxLo = sl.y - sl.h / 2, boxHi = top.y - top.h / 2, inner = Math.abs(sr.x - sl.x) / 2 - sl.w / 2;
+          if (!(sw >= 10 && sh >= 2 - 1e-9 && sy0 - doorTop >= 0.8 - 1e-9 && Math.abs(st - t) < 0.05)) badSlot.push(`${label}:door gap=${(sy0 - doorTop).toFixed(2)}`);
+          if (!(sx0 >= -over.w / 2 + 0.5 && sx1 <= over.w / 2 - 0.5 && sy0 >= over.y - over.h / 2 + 0.2 && sy1 <= over.y + over.h / 2 - 0.2)) badSlot.push(`${label}:panel`);
+          if (!(-inner < sx0 && sx1 < inner && boxLo < sy0 && sy1 < boxHi)) badSlot.push(`${label}:box`);
+          // (2) 0 %: у кожній точці щілини (з кроком ~1 см по ширині, включно з краями) заслінка прилягає до панелі; 100 %: не ближче 5 мм, і понад 80 % висоти щілини - вільний прохід углиб.
+          const nx = Math.ceil(sw), ny = 28;
+          const g100 = at(100);
+          let free = 0, total = 0, minPrev = null;
+          for (let i = 0; i <= nx; i++) for (let j = 0; j <= ny; j++) {
+            const x = sx0 + (sw * i) / nx, y = sy0 + (sh * j) / ny;
+            const t0 = rayToFlap(g, x, y, washZ), t1 = rayToFlap(g100, x, y, washZ);
+            if (!(t0 <= 0.05)) badShut.push(`${label}:closed-open@${x.toFixed(1)},${y.toFixed(2)} t=${t0}`);
+            if (!(t1 >= 0.5)) badShut.push(`${label}:open-blocked@${y.toFixed(2)} t=${t1}`);
+            total++; if (t1 === Infinity) free++;
+          }
+          if (!(free / total > 0.8)) badShut.push(`${label}:free=${(free / total).toFixed(2)}`);
+          for (const pct of [0, 25, 50, 75, 100]) {
+            const gp = at(pct), m = Math.min(...[sy0, (sy0 + sy1) / 2].map((y) => rayToFlap(gp, 0, y, washZ)));
+            if (minPrev !== null && !(m >= minPrev - 1e-9)) badShut.push(`${label}:not-monotone@${pct}`);
+            minPrev = m;
+          }
+          // (3) Отвір боковини печі, отвір боку кожуха й вісь у 3D - одна пряма: ті самі (y, z), вісь виходить за обидві боковини, отвір більший за вісь.
+          const rod = find(g, 'airWashRod'), r = rod.geometry.args[0], len = rod.geometry.args[2];
+          const parts = buildBOM(cfg, null, 'en').parts, sideRow = parts.find((p) => p.name === 'Side panel (L/R)'), washRow = parts.find((p) => p.name === 'Air-wash shroud — sides (L/R)');
+          const hs = sideRow.features.find((f) => f.key === 'airWashRod'), hw = washRow.features.find((f) => f.key === 'airWashRod');
+          const sides = boxes(find(g, 'shell')?.name === 'shell' ? find(g, 'shell') : g).filter((b) => b.h === h && b.d === d && Math.abs(b.w - t) < 1e-9);
+          if (!hs || !hw || sides.length !== 2) { badAxle.push(`${label}:missing sides=${sides.length}`); continue; }
+          for (const sp of sides) { // передня кромка боковини - z = +d/2, низ - y = 0
+            const y = sp.y - sp.h / 2 + hs.cyMm / 10, z = sp.z + sp.d / 2 - hs.cxMm / 10;
+            if (Math.abs(y - rod.position.y) > 1e-3 || Math.abs(z - rod.position.z) > 1e-3) badAxle.push(`${label}:side hole (${y.toFixed(3)},${z.toFixed(3)}) rod (${rod.position.y.toFixed(3)},${rod.position.z.toFixed(3)})`);
+          }
+          for (const sp of [sl, sr]) { // передня кромка боку кожуха прилягає до панелі
+            const y = sp.y - sp.h / 2 + hw.cyMm / 10, z = sp.z + sp.d / 2 - hw.cxMm / 10;
+            if (Math.abs(y - rod.position.y) > 1e-3 || Math.abs(z - rod.position.z) > 1e-3 || Math.abs(sp.z + sp.d / 2 - washZ) > 1e-9) badAxle.push(`${label}:shroud hole (${y.toFixed(3)},${z.toFixed(3)})`);
+          }
+          if (!(hs.rMm / 10 > r && hw.rMm / 10 > r && rod.position.x - len / 2 <= -w / 2 - 1 && rod.position.x + len / 2 >= w / 2 + 1 && rod.position.z + r < washZ)) badAxle.push(`${label}:axle-fit`);
+          // (4) Вісь не проходить крізь інші деталі (крім боковин і боків кожуха з отворами): футерування, ізоляція, бафль, полиця, панелі, верх, дверцята, екрани.
+          const rodBox = { x0: rod.position.x - len / 2, x1: rod.position.x + len / 2, y0: rod.position.y - r, y1: rod.position.y + r, z0: rod.position.z - r, z1: rod.position.z + r };
+          const skip = ['innerChamber', 'thermalZones', 'airWashChannel', 'flowVisualization', 'aeroFlow'];
+          for (const sw3 of [false, true]) {
+            const gs = at(0, sw3), sh3 = find(gs, 'shell'), all = aabb(sh3, skip).filter((b) => !(Math.abs((b.x1 - b.x0) - t) < 1e-9 && Math.abs((b.y1 - b.y0) - h) < 1e-9));
+            if (all.length < 20) badRodHit.push(`${label}:too-few ${all.length}`);
+            const rx = find(gs, 'airWashRod'), l3 = rx.geometry.args[2];
+            const rb = { ...rodBox, x0: rx.position.x - l3 / 2, x1: rx.position.x + l3 / 2 };
+            for (const b of all) if (meet(rb, b)) badRodHit.push(`${label}/${sw3 ? 'shields' : 'plain'}:${b.name || `box ${(b.x1 - b.x0).toFixed(1)}x${(b.y1 - b.y0).toFixed(1)}x${(b.z1 - b.z0).toFixed(1)}`}`);
+            // (5) Ручка (важіль і кулька) у всьому ході 0...90°: поза корпусом, вище всього, що є на дверцятах (дверцята повертаються навколо вертикальної осі),
+            // не перетинає екранів і з екранами стоїть ЗОВНІ правого екрана (інакше її не взяти рукою).
+            const lp = find(gs, 'airWashLeverPivot'), lever = find(gs, 'airWashHandle'), knob = lp.children.find((c) => !(c.geometry instanceof Box)), kr = knob.geometry.args[0];
+            const dp = find(gs, 'doorPivot'), lf = dp.children[0];
+            const doorHigh = Math.max(...boxes(lf).map((b) => dp.position.y + lf.position.y + b.y + b.h / 2), ...sh3.children.filter((m) => m.name === 'doorHinge').map((m) => m.position.y + m.geometry.args[2] / 2));
+            const shields = find(gs, 'heatShield'), shieldBoxes = shields ? aabb(shields) : [];
+            if (sw3 !== (shieldBoxes.length > 0)) badOut.push(`${label}:shields-toggle`);
+            for (let deg = 0; deg <= 90; deg += 5) {
+              const a = deg * Math.PI / 180, spot = (lz) => [lp.position.y - lz * Math.sin(a), lp.position.z + lz * Math.cos(a)];
+              const [ly, lzz] = spot(lever.position.z), [ky, kz] = spot(knob.position.z);
+              const half = lever.geometry.args[2] / 2, lh = lever.geometry.args[1] / 2;
+              const lb = { x0: lp.position.x - lever.geometry.args[0] / 2, x1: lp.position.x + lever.geometry.args[0] / 2, y0: ly - half * Math.sin(a) - lh * Math.cos(a), y1: ly + half * Math.sin(a) + lh * Math.cos(a), z0: lzz - half * Math.cos(a) - lh * Math.sin(a), z1: lzz + half * Math.cos(a) + lh * Math.sin(a) };
+              const kb = { x0: lp.position.x - kr, x1: lp.position.x + kr, y0: ky - kr, y1: ky + kr, z0: kz - kr, z1: kz + kr };
+              for (const q of [lb, kb]) {
+                if (!(q.x0 >= w / 2 + 0.3)) badOut.push(`${label}:into-body@${deg}`);
+                if (!(q.y0 > doorHigh)) badOut.push(`${label}:door@${deg} ${q.y0.toFixed(2)}<=${doorHigh.toFixed(2)}`);
+                if (shieldBoxes.some((b) => meet(q, b))) badOut.push(`${label}:shield-hit@${deg}`);
+                const right = shieldBoxes.filter((b) => b.x0 > w / 2 && b.y1 - b.y0 > 10);
+                if (sw3 && !(right.length === 1 && q.x0 >= right[0].x1 + 0.3)) badOut.push(`${label}:behind-shield@${deg}`);
+              }
+            }
+            if (!(rx.position.x + l3 / 2 >= lp.position.x + lever.geometry.args[0] / 2 - 1e-9)) badOut.push(`${label}:lever-off-axle`);
+            const rowAxle = buildBOM((() => { const c = clone(cfg); c.visibility.shields = sw3; return c; })(), null, 'en').parts.find((p) => p.name === 'Air-wash damper axle (Ø8 rod)');
+            if (Math.abs(rowAxle.wCm - l3) > 0.0501) badOut.push(`${label}:axle-bom ${rowAxle.wCm} 3d=${l3}`);
+            if (!sw3 && (rx.position.x !== 0 || Math.abs(l3 - w - 4) > 1e-9)) badOut.push(`${label}:plain-axle`);
+          }
+          // (6) Короб не перетинає бафль, його вогнетривку плиту й димову полицю (пресети з їхніми дверцятами).
+          const sh4 = find(g, 'shell'), others = [find(sh4, 'bafflePlate'), find(sh4, 'refractoryRoof'), find(sh4, 'smokeHood')].filter(Boolean).flatMap((m) => aabb({ children: [m], position: { x: 0, y: 0, z: 0 }, name: '' }));
+          const shroud = aabb({ children: boxes(wg).slice(0, 4).map((_, k) => wg.children[k]), position: { x: 0, y: 0, z: 0 }, name: '' });
+          if (others.length !== 3 || shroud.length !== 4 || shroud.some((q) => others.some((o) => meet(q, o)))) badRodHit.push(`${label}:box-vs-baffle(${others.length}/${shroud.length})`);
+          // (7) DXF: щілина і всі чотири отвори під вісь розкладені, нічого не пропущено й не винесено в OVERSIZE.
+          const { layout, text } = buildDXFExport(cfg);
+          const placed = layout.sheets.flatMap((s) => s.placements), count = (key) => placed.reduce((a, q) => a + q.features.filter((f) => f.key === key).length, 0);
+          if (count('airWashSlot') !== 1 || count('airWashRod') !== 4 || layout.warnings.some((q) => /^airWash/.test(q.key || '')) || /WARN [^\n]*airWash/.test(text) || [sideRow, washRow].some((p) => layout.oversize.some((o) => o.no === p.no))) badDxf.push(`${label}:slot=${count('airWashSlot')} rod=${count('airWashRod')}`);
+        }
+        const nm = `${modeCfgs.length} конфігів (default і WS-1…WS-10 × 5 режимів × 2 виходи)`;
+        ok(modeCfgs.length === modeTotal && badSlot.length === 0 && facts.gapMm >= 8, `Air-wash 3D: щілина (не менше 20 мм заввишки) вище дверцят щонайменше на ${facts.gapMm} мм, у межах деталі «панель над дверима» й короба - ${nm}`, JSON.stringify(badSlot.slice(0, 4)));
+        ok(badShut.length === 0, `Air-wash 3D: 0 % - заслінка прилягає до панелі в кожній точці щілини; 100 % - відходить щонайменше на 5 мм і понад 80 % щілини вільні; хід монотонний - ${nm}`, JSON.stringify(badShut.slice(0, 4)));
+        ok(badAxle.length === 0, `Air-wash: отвір у боковині печі, отвір у боці кожуха й вісь у 3D - одна пряма; вісь Ø8 виходить за обидві боковини - ${nm}`, JSON.stringify(badAxle.slice(0, 4)));
+        ok(badRodHit.length === 0, `Air-wash: вісь не проходить крізь інші деталі (також з тепловими екранами), короб не перетинає бафль і димову полицю - ${nm}`, JSON.stringify(badRodHit.slice(0, 4)));
+        ok(badOut.length === 0, `Air-wash: ручка в усьому ході праворуч від корпусу, вище дверцят і петель, а з тепловими екранами - зовні правого екрана; довжина осі в BOM = 3D - ${nm}`, JSON.stringify(badOut.slice(0, 4)));
+        ok(badDxf.length === 0, `Air-wash DXF: щілина (1) й отвори під вісь (4) розкладені без пропусків - ${nm}`, JSON.stringify(badDxf.slice(0, 4)));
+      }
+
+      // ВІДОМІ обмеження air-wash і упора (не виправлені): числа для REPORT §11.
+      {
+        const overHood = (c) => { const gg = buildStove(c).group, hood = find(gg, 'smokeHood'); return Math.max(...boxes(find(gg, 'airWashChannel')).slice(0, 4).map((b) => b.y + b.h / 2)) - (hood.position.y - hood.geometry.args[1] / 2); };
+        const doorCfg = (preset, dh) => { let c = normalizeConfig(clone(defaultConfig)); if (preset) c = applyModelPreset(c, preset); c.door.heightCm = dh; c.door.preferredHeightCm = dh; return designInternals(normalizeConfig(c)); };
+        const firstHit = (preset) => {
+          for (let dh = 20; dh <= 70; dh++) { const c = doorCfg(preset, dh); if (overHood(c) > 0) return { dh, valid: validateConfig(c).valid }; }
+          return null;
+        };
+        // Низькі дверцята: короб air-wash (він прив'язаний до верху отвору) опускається на бафль і його вогнетривку плиту - дверцята default 20…N см.
+        const baffleHit = (dh) => {
+          const gg = buildStove(doorCfg(null, dh)).group, wg = find(gg, 'airWashChannel'), roof = find(gg, 'refractoryRoof'), back = boxes(wg)[1];
+          const [, th, dd] = roof.geometry.args, a = Math.abs(roof.rotation.x), roofTop = roof.position.y + (th * Math.cos(a) + dd * Math.sin(a)) / 2, roofFront = roof.position.z + (th * Math.sin(a) + dd * Math.cos(a)) / 2;
+          return roofTop > back.y - back.h / 2 && roofFront > back.z - back.d / 2;
+        };
+        const hits = []; for (let dh = 20; dh <= 70; dh++) if (baffleHit(dh)) hits.push(dh);
+        // Повітря: модель фізики вважає відкриту щілину = ширина дверцят × slotWidthPct × gapCm × intake, прорізано - slotW × 1,4 см.
+        const ratio = (cfg) => { const a = buildBOM(cfg, null, 'en').parts.find((p) => /above door/.test(p.name)).features.find((f) => f.key === 'airWashSlot'); return PhysicsModel.evaluate(cfg).metrics.airWashOpeningAreaCm2 / ((a.wMm * a.hMm) / 100); };
+        const def = (mode) => modeCfgs.find((m) => m.pn === 'default' && m.mode === mode && m.outlet === 'top').cfg;
+        const air = Object.fromEntries(['start-up', 'high'].map((mode) => {
+          const c = def(mode), all = matrixCfgs.filter((m) => m.mode === mode).map((m) => ratio(m.cfg));
+          return [mode, { gap: c.airWash.gapCm, intake: c.airWash.intakePct, heightPct: Math.round((c.airWash.gapCm * c.airWash.intakePct / 100 / AIR_WASH_SLOT_H_CM - 1) * 100), model: Math.round(PhysicsModel.evaluate(c).metrics.airWashOpeningAreaCm2), cut: Math.round((PhysicsModel.evaluate(c).metrics.airWashOpeningAreaCm2) / ratio(c)), areaPct: Math.round((ratio(c) - 1) * 100), maxPct: Math.round((Math.max(...all) - 1) * 100), minPct: Math.round((Math.min(...all) - 1) * 100) }];
+        }));
+        const otherModes = ['low', 'medium', 'overnight'].every((mode) => matrixCfgs.filter((m) => m.mode === mode).every((m) => ratio(m.cfg) < 1));
+        const narrow = normalizeConfig(clone(defaultConfig)); Object.assign(narrow.dimensions, { widthCm: 30, depthCm: 30, heightCm: 60 }); Object.assign(narrow.door, { widthCm: 55, heightCm: 55, preferredWidthCm: 55, preferredHeightCm: 55 }); narrow.materials.steelThicknessMm = 3;
+        const nc = designInternals(normalizeConfig(narrow)), ns = boxes(find(buildStove(nc).group, 'airSystems')).find((b) => b.name === 'primaryStop');
+        // Прохід за заслінкою за геометрією 3D: найменша відстань від нижньої кромки щілини (на внутрішній грані панелі) до заслінки (мм).
+        const throatMm = (pct) => {
+          const c = clone(def('medium')); c.airWash.intakePct = pct;
+          const g = buildStove(c).group, slot = find(g, 'airWashSlot'), pivot = find(g, 'airWashFlapPivot'), flap = find(g, 'airWashFlap'), a = pivot.rotation.x;
+          const py = slot.position.y - slot.geometry.args[1] / 2, pz = c.dimensions.depthCm / 2 - steel3d(c), [, fh, ft] = flap.geometry.args;
+          let m = Infinity;
+          for (let i = 0; i <= 2000; i++) for (const k of [-0.5, 0.5]) {
+            const ly = flap.position.y - fh / 2 + (fh * i) / 2000, lz = flap.position.z + k * ft;
+            m = Math.min(m, Math.hypot(pivot.position.y + ly * Math.cos(a) - lz * Math.sin(a) - py, pivot.position.z + ly * Math.sin(a) + lz * Math.cos(a) - pz));
+          }
+          return round(m * 10, 1);
+        };
+        const throat = Object.fromEntries(['overnight', 'medium', 'start-up'].map((mode) => [mode, { intake: def(mode).airWash.intakePct, mm: throatMm(def(mode).airWash.intakePct), modelMm: round(def(mode).airWash.gapCm * def(mode).airWash.intakePct / 10, 1) }]));
+        DXF_FACTS.open = { throat, hitDefault: firstHit(null), hitWs1: firstHit('ws1'), baffle: { from: hits[0], to: hits[hits.length - 1], n: hits.length }, air, otherModes, narrowStopMm: ns ? round(-(ns.y - ns.h / 2) * 10, 1) : null, narrowValid: validateConfig(nc).valid };
+      }
+
+      // Повзун нижнього входу (ВІДОМЕ обмеження, не виправлено): яка частка щілини справді відкрита в 3D.
+      DXF_FACTS.slider = Object.fromEntries(['default', 'ws1', 'ws5', 'ws10'].map((n) => [n, [20, 100].map((pct) => {
+        const c = clone(gateCfgs.find(([l]) => l === n)[1]); c.operation.secondaryAirPct = pct;
+        const g = buildStove(c).group, slot = find(g, 'bottomIntakeSlot'), sl = find(g, 'secondaryIntakeSlider'), sw = slot.geometry.args[0];
+        return Math.round((Math.max(0, Math.min(sw / 2, sl.position.x - sl.geometry.args[0] / 2) + sw / 2) / sw) * 100);
+      })]));
+
+      // Числа для REPORT §11 (default, WS-1, WS-10): «було» - формули версії до виправлення (пластина з горизонтальним ходом, квадрат засувки від ширини печі,
+      // стояк = підігрів + 8, одна смуга air-wash), «стало» - з buildBOM.
+      DXF_FACTS.redone = Object.fromEntries(['default', 'ws1', 'ws10'].map((n) => {
+        const cfg = gateCfgs.find(([l]) => l === n)[1], g = bomGeometry(cfg), po = primaryOvalLayout(cfg, g.steelCm), b = buildBOM(cfg, null, 'uk'), row = (re) => b.parts.find((p) => re.test(p.name));
+        const mm = (v) => Math.round(v * 10), size = (p) => [mm(p.wCm), mm(p.hCm)];
+        const oldGateW = po.xCm + po.ovalWCm * 0.7, oldGateH = po.ovalHCm * 2.6;
+        return [n, {
+          gateOld: [mm(oldGateW), mm(oldGateH)], gateNew: size(row(/^Primary/)), travel: mm(po.travelCm), tOld: round(g.steelMm, 0),
+          centres: mm(2 * po.xCm), outer: mm(2 * po.xCm + po.ovalWCm),
+          damperOld: mm(Math.max(12, g.w * 0.35) * 0.85), damperNew: size(row(/^Засувка вторинного/))[0],
+          riserOld: mm(Math.max(12, cfg.secondaryAir.preheatLengthCm) + (bottomIntakeGeometry(cfg).buildable ? 8 - g.steelCm : 0)), riserNew: size(row(/стояки/))[1],
+          stripOld: [mm(Math.max(12, Math.min(g.w - g.steelCm * 3, g.doorW + 6))), mm(Math.max(3, cfg.airWash.gapCm * 4))],
+          top: size(row(/кожух — верх/)), wall: size(row(/кожух — стінка/)), side: size(row(/кожух — боки/)), flap: size(row(/\(флоп\)/)), guide: size(row(/^Напрямні/)),
+          gateTolOld: tolFor(ISO2768_M, Math.max(oldGateW, oldGateH) * 10), gateTol: row(/^Primary/).tolMm,
+          gateMass: row(/^Primary/).massKg, gateArea: row(/^Primary/).areaCm2, totals: b.totals,
+        }];
       }));
-      // Відношення площі старої облікової оцінки до площі заслінки: default і 10 пресетів (перші 11 конфігів) - від 4.4 до 9.5 раза, тобто «в 4-10 разів».
-      const ratios = gateCfgs.slice(0, 11).map(([, cfg]) => { const g = bomGeometry(cfg), po = primaryOvalLayout(cfg, g.steelCm), o = oldRow(g); return (o.w * o.h) / (po.gateWCm * po.gateHCm); });
-      DXF_FACTS.gateRatio = { min: Math.min(...ratios), max: Math.max(...ratios) };
-      const fG = DXF_FACTS.gate;
-      ok(fG.default.oldW === 263 && fG.default.oldH === 329 && fG.default.newW === 149 && fG.default.newH === 78 && fG.ws1.oldW === 159 && fG.ws1.oldH === 153 && fG.ws1.newW === 73 && fG.ws1.newH === 76 && fG.ws10.oldW === 372 && fG.ws10.oldH === 405 && fG.ws10.newW === 204 && fG.ws10.newH === 78
-        && fG.default.tMm === 5 && fG.ws1.tMm === 3 && fG.ws10.tMm === 8 && fG.default.oldAreaCm2 === 864 && fG.default.newAreaCm2 === 116.2 && fG.default.oldMass === 3.39 && fG.default.newMass === 0.46
-        && fG.default.steelOld === 193.2 && fG.default.steelNew === 190.2 && fG.default.areaOld === 5.38 && fG.default.areaNew === 5.3
-        && fG.default.totalNew === 296.4 && fG.default.totalOld === 299.4 && ['default', 'ws1', 'ws10'].every((k) => fG[k].totalChk === fG[k].totalNew) && fG.default.tolOld === 0.5 && fG.default.tolNew === 0.5 && fG.ws1.tolOld === 0.5 && fG.ws1.tolNew === 0.3 && fG.ws10.tolOld === 0.8 && fG.ws10.tolNew === 0.5
-        && Math.floor(DXF_FACTS.gateRatio.min) === 4 && Math.ceil(DXF_FACTS.gateRatio.max) === 10, 'Заслінка primary: числа «було / стало» для default, WS-1, WS-10 (розмір рядка; площа, маса рядка, сталь і площа в підсумках default; допуск рядка; відношення площ 4-10 разів) відтворюються кодом', JSON.stringify({ fG, ratio: DXF_FACTS.gateRatio }));
     }
 
     // ---- (3) Орієнтація: 'long' (довга сторона вздовж листа), 'tall' («стоячи»: довга сторона вздовж Y, якщо вміщується), 'auto' (краща з двох; при рівності 'long') ----
@@ -4048,25 +4592,24 @@ function names0() { return Object.keys(MODEL_PRESETS); }
       DXF_FACTS.matrix = { count: mx.length, long: sumN('L'), tall: sumN('T'), auto: sumN('A'), strict: strict.length, byPreset, tallChosen: mx.filter((m) => m.A.orient === 'tall').length, tallWorse: mx.filter((m) => m.T.sheets.length > m.L.sheets.length).length, oversizeConfigs: mx.filter((m) => m.A.oversize.length > 0).length };
       ok(bad3.length === 0 && mx.length === 100, `DXF: на матриці ${mx.length} конфігів політика auto = краща з long і tall (не гірша за long, при рівності long); обидві політики й auto дають чинну розкладку: поля, проміжки, отвори, кількості, площі, поворот на 90 градусів`, JSON.stringify(bad3.slice(0, 6)));
       const f = DXF_FACTS.matrix;
-      ok(f.strict === 40 && JSON.stringify(f.byPreset) === '{"ws3":5,"ws6":5,"ws7":10,"ws8":10,"ws9":10}' && f.long === 330 && f.tall === 290 && f.auto === 290 && f.tallChosen === 40 && f.tallWorse === 0 && f.oversizeConfigs === 0,
-        `DXF: політика auto дає менше аркушів, ніж long, у ${f.strict} із ${f.count} конфігів (ws3 верх, ws6 зад, ws7, ws8, ws9) і ні в одному не більше: усього ${f.long} (long) -> ${f.auto} (auto) аркушів; на матриці tall ніде не гірший за long`, JSON.stringify(f));
-      // Поза матрицею tall буває гіршим, тому береться краща з двох: піч 70 x 70 x 60 см (сталь 5 мм).
-      const wide = mk((c) => { Object.assign(c.dimensions, { widthCm: 70, depthCm: 70, heightCm: 60 }); }), wp = buildBOM(wide, null, 'en').parts;
+      ok(f.strict === 35 && JSON.stringify(f.byPreset) === '{"ws3":5,"ws6":10,"ws8":10,"ws9":10}' && f.long === 335 && f.tall === 300 && f.auto === 300 && f.tallChosen === 35 && f.tallWorse === 0 && f.oversizeConfigs === 0,
+        `DXF: політика auto дає менше аркушів, ніж long, у ${f.strict} із ${f.count} конфігів (ws3 верх, ws6, ws8, ws9) і ні в одному не більше: усього ${f.long} (long) -> ${f.auto} (auto) аркушів; на матриці tall ніде не гірший за long`, JSON.stringify(f));
+      // Поза матрицею tall буває гіршим, тому береться краща з двох: піч 70 x 60 x 80 см (сталь 5 мм).
+      const wide = mk((c) => { Object.assign(c.dimensions, { widthCm: 70, depthCm: 60, heightCm: 80 }); }), wp = buildBOM(wide, null, 'en').parts;
       const wl = buildCutLayout(wp, { orient: 'long' }), wt = buildCutLayout(wp, { orient: 'tall' }), wa = buildCutLayout(wp);
-      DXF_FACTS.tallWorseExample = { dims: '70 × 70 × 60', long: wl.sheets.length, tall: wt.sheets.length };
+      DXF_FACTS.tallWorseExample = { dims: '70 × 60 × 80', long: wl.sheets.length, tall: wt.sheets.length };
       ok(wide.materials.steelThicknessMm === 5 && wl.sheets.length === 3 && wt.sheets.length === 4 && wa.sheets.length === 3 && wa.orient === 'long',
-        'DXF: піч 70 x 70 x 60 см (сталь 5 мм): long 3 аркуші, tall 4 - auto бере long', JSON.stringify(DXF_FACTS.tallWorseExample));
+        'DXF: піч 70 x 60 x 80 см (сталь 5 мм): long 3 аркуші, tall 4 - auto бере long', JSON.stringify(DXF_FACTS.tallWorseExample));
       const row = (label) => { const m = mx.find((q) => q.label === label); return `${m.L.sheets.length}/${m.T.sheets.length}/${m.A.sheets.length}:${m.A.orient}`; };
       ok(row('ws3/medium/top') === '3/2/2:tall' && row('ws6/medium/rear') === '4/3/3:tall' && row('ws8/medium/top') === '5/4/4:tall' && row('ws10/medium/top') === '5/5/5:long' && row('ws1/medium/top') === '1/1/1:long', 'DXF: приклади клітинок матриці (long/tall/auto): ws3 верх 3/2/2 (tall), ws6 зад 4/3/3, ws8 верх 5/4/4, ws10 верх 5/5/5 (рівність - long), ws1 верх 1/1/1', [row('ws3/medium/top'), row('ws6/medium/rear'), row('ws8/medium/top'), row('ws10/medium/top'), row('ws1/medium/top')].join(' '));
-      // Звідки 3 аркуші для default: розкладаємо внесок змін. «До» - без розгорток (flat не ріжуться) і зі старим розміром
-      // рядка Primary; далі вмикаємо по одній зміні. Формат: аркушів у 'long'/'tall'.
+      // Звідки 3 аркуші для default: що лежить на листі 3 мм, а що на листах 5 мм (обидві політики однакові).
       {
-        const g = bomGeometry(cases.default), parts = buildBOM(cases.default, null, 'en').parts;
-        const oldGate = (p) => (/^Primary/.test(p.name) ? { ...p, wCm: round(2 * (g.openingW * 0.26) + 6, 1), hCm: round(Math.max(4, g.openingBottom * 0.45) * 2.6, 1) } : p);
-        const noFlat = (p) => (p.flat ? { ...p, cutFromSheet: false } : p);
-        const cnt = (ps) => `${buildCutLayout(ps, { orient: 'long' }).sheets.length}/${buildCutLayout(ps, { orient: 'tall' }).sheets.length}`;
-        DXF_FACTS.attrib = { before: cnt(parts.map(noFlat).map(oldGate)), gate: cnt(parts.map(noFlat)), flat: cnt(parts.map(oldGate)), now: cnt(parts) };
-        ok(JSON.stringify(DXF_FACTS.attrib) === '{"before":"4/3","gate":"3/3","flat":"4/3","now":"3/3"}', "DXF: default - без розгорток і зі старим розміром Primary 'long' 4, 'tall' 3; менша заслінка сама дає 3/3; розгортки (стояки, air-wash, комір 3 мм) лягають на ті самі аркуші: тепер 3/3", JSON.stringify(DXF_FACTS.attrib));
+        const parts = buildBOM(cases.default, null, 'en').parts, byT = (o) => sheetsByT(buildCutLayout(parts, { orient: o }));
+        const on3 = buildCutLayout(parts).sheets.filter((sh) => sh.tMm === 3).flatMap((sh) => sh.placements.map((q) => parts[q.no - 1].name));
+        DXF_FACTS.sheet3 = [...new Set(on3)].sort();
+        ok(JSON.stringify(byT('long')) === '{"3":1,"5":3}' && JSON.stringify(byT('tall')) === '{"3":1,"5":2}' && on3.length === 12
+          && DXF_FACTS.sheet3.join('|') === ['Air-wash flap', 'Air-wash shroud — fire-side wall', 'Air-wash shroud — sides (L/R)', 'Air-wash shroud — top', 'Bottom intake — slider + knob', 'Bottom intake — slotted face plate', 'Flue collar', 'Primary — 2 oval holes + gate', 'Secondary air damper', 'Secondary risers (L/R)'].sort().join('|'),
+        'DXF: default - tall 3 аркуші (1 для 3 мм і 2 для 5 мм), long 4 (3 для 5 мм); на листі 3 мм 12 заготовок: заслінки, 4 деталі кожуха air-wash, стояки, комір, плита й повзун нижнього входу', JSON.stringify({ n: on3.length, rows: DXF_FACTS.sheet3 }));
       }
       // Те саме на 14 іменованих конфігах (default, tiny, big, rear150, 10 пресетів) з повним розбором файлу, окремо для кожної політики.
       const polBad = [];
@@ -4076,9 +4619,9 @@ function names0() { return Object.keys(MODEL_PRESETS); }
       // default і найбільша піч: числа для REPORT.
       const sheetsOf = (cfg) => { const p = buildBOM(cfg, null, 'en').parts, L = buildCutLayout(p, { orient: 'long' }), T = buildCutLayout(p, { orient: 'tall' }), A = buildCutLayout(p); return { long: L.sheets.length, tall: T.sheets.length, auto: A.sheets.length, orient: A.orient, byT: sheetsByT(A), byTlong: sheetsByT(L), oversize: A.oversize.length, warnings: A.warnings.length }; };
       DXF_FACTS.sheets = { default: sheetsOf(cases.default), defaultRear: sheetsOf(mk((c) => { c.chimney.outlet = 'rear'; })), big: sheetsOf(cases.big) };
-      ok(JSON.stringify(DXF_FACTS.sheets.default) === '{"long":3,"tall":3,"auto":3,"orient":"long","byT":{"3":1,"5":2},"byTlong":{"3":1,"5":2},"oversize":0,"warnings":0}'
-        && DXF_FACTS.sheets.defaultRear.long === 4 && DXF_FACTS.sheets.defaultRear.tall === 3 && DXF_FACTS.sheets.defaultRear.auto === 3 && DXF_FACTS.sheets.big.long === 9 && DXF_FACTS.sheets.big.tall === 8 && DXF_FACTS.sheets.big.auto === 8 && DXF_FACTS.sheets.big.orient === 'tall' && DXF_FACTS.sheets.big.oversize === 1,
-      'DXF: default (верхній вихід) - 3 аркуші в обох політиках (1 x 3 мм, 2 x 5 мм); default із заднім виходом 4 -> 3 (tall); найбільша піч 9 -> 8 (tall), 1 деталь більша за лист', JSON.stringify(DXF_FACTS.sheets));
+      ok(JSON.stringify(DXF_FACTS.sheets.default) === '{"long":4,"tall":3,"auto":3,"orient":"tall","byT":{"3":1,"5":2},"byTlong":{"3":1,"5":3},"oversize":0,"warnings":0}'
+        && DXF_FACTS.sheets.defaultRear.long === 4 && DXF_FACTS.sheets.defaultRear.tall === 3 && DXF_FACTS.sheets.defaultRear.auto === 3 && DXF_FACTS.sheets.big.long === 9 && DXF_FACTS.sheets.big.tall === 9 && DXF_FACTS.sheets.big.auto === 9 && DXF_FACTS.sheets.big.orient === 'long' && DXF_FACTS.sheets.big.oversize === 1,
+      'DXF: default (верхній і задній вихід) 4 -> 3 аркуші (tall: 1 x 3 мм, 2 x 5 мм); найбільша піч 9 аркушів в обох політиках, 1 деталь більша за лист', JSON.stringify(DXF_FACTS.sheets));
     }
     {
       // (б) Детермінований псевдовипадковий набір деталей (зерно - константа, не Math.random): усі інваріанти на 'long', 'tall' і 'auto'.
@@ -4503,7 +5046,7 @@ function names0() { return Object.keys(MODEL_PRESETS); }
     ok(numeric.length === 6 && numeric.every((r) => keyOf(r.cell) === r.label && grid.includes(`id="${r.cell}"`)), 'index.html: кожне значення модельної температури стоїть у сітці температур разом із підписом, вказаним у реєстрі', JSON.stringify(numeric.map((r) => [r.cell, keyOf(r.cell)])));
     const sliderOk = (r) => new RegExp(`<label><span data-i18n="${r.label}">[^<]*</span> <output id="${r.input}-v"></output></label><input type="range" id="${r.input}"`).test(htmlL) && new RegExp(`${r.input}: 'testBurn\\.${r.field}'`).test(appL);
     ok(USER_TEMPS.length === 3 && USER_TEMPS.every((r) => sliderOk(r) && /TempC$/.test(r.field) && typeof base.testBurn[r.field] === 'number' && STR.uk[r.short] && STR.en[r.short] && !cyrL.test(STR.en[r.short])), 'виміри Test Burn: слайдер, підпис і поле testBurn.* з реєстру збігаються з index.html та controlMap (uk, en)');
-    ok(/const readings = USER_TEMPS\.map\(\(row\) => `\$\{t\(row\.short\)\} \$\{test\[row\.field\]\}°C`\)\.join\(' · '\);/.test(appL) && /: 'tbYourReadings'\)/.test(appL) && !/\$\{test\.flueTempC\}°C \//.test(appL)
+    ok(/const readings = userTemps\.map\(\(row\) => `\$\{t\(row\.short\)\} \$\{test\[row\.field\]\}°C`\)\.join\(' · '\);/.test(appL) && /: 'tbYourReadings'\)/.test(appL) && !/\$\{test\.flueTempC\}°C \//.test(appL)
       && /Ваші виміри \(не в моделі\)/.test(STR.uk.tbYourReadings) && /Your readings \(not in the model\)/.test(STR.en.tbYourReadings), 'підсумок Test Burn називає кожну температуру («Ваші виміри (не в моделі): димохід … · верх … · скло …») замість голих чисел');
   }
 
@@ -4654,35 +5197,68 @@ function names0() { return Object.keys(MODEL_PRESETS); }
       const mS = /Для default \(70 × 55 × 95 см, верхній вихід\): (\d+) аркуш\S* \((\d+) для 3 мм, (\d+) для 5 мм\)/.exec(sec11), sheetsOf = (lay, t) => lay.sheets.filter((sh) => sh.tMm === t).length;
       const layBig = buildDXFExport(designInternals((() => { const c = normalizeConfig(clone(defaultConfig)); Object.assign(c.dimensions, { widthCm: 140, depthCm: 120, heightCm: 180, legHeightCm: 40 }); return c; })())).layout;
       const mB = /Для цієї печі виходить (\d+) аркушів/.exec(sec11);
-      ok(mS && +mS[1] === layD.sheets.length && +mS[2] === sheetsOf(layD, 3) && +mS[3] === sheetsOf(layD, 5) && +mS[2] + +mS[3] === layD.sheets.length && layD.warnings.length === 0 && mB && +mB[1] === layBig.sheets.length && layBig.oversize.length === 1 && layBig.oversize[0].wMm === 1800 && layBig.oversize[0].hMm === 1400 && /задня панель 1800 × 1400 мм на печі 140 × 120 × 180 см/.test(sec11), 'REPORT §11: аркуші для default (3 = 1 + 2, без попереджень) і для найбільшої печі (8 аркушів, задня панель 1800 x 1400 мм не влазить) збігаються з розкладкою', JSON.stringify({ d: layD.sheets.length, big: layBig.sheets.length, over: layBig.oversize }));
+      ok(mS && +mS[1] === layD.sheets.length && +mS[2] === sheetsOf(layD, 3) && +mS[3] === sheetsOf(layD, 5) && +mS[2] + +mS[3] === layD.sheets.length && layD.warnings.length === 0 && mB && +mB[1] === layBig.sheets.length && layBig.oversize.length === 1 && layBig.oversize[0].wMm === 1800 && layBig.oversize[0].hMm === 1400 && /задня панель 1800 × 1400 мм на печі 140 × 120 × 180 см/.test(sec11), 'REPORT §11: аркуші для default (3 = 1 + 2, без попереджень) і для найбільшої печі (9 аркушів, задня панель 1800 x 1400 мм не влазить) збігаються з розкладкою', JSON.stringify({ d: layD.sheets.length, big: layBig.sheets.length, over: layBig.oversize }));
       // §11: «Що ріжеться» для default, формула матриці (пресети x режими x виходи) і її числа в кожному місці тексту, де вона названа.
       const nP = Object.keys(MODEL_PRESETS).length, nM = OPERATION_MODES.length;
-      ok(s11.includes(`Для default із верхнім виходом це ${cutD.length} рядків BOM: ${cutD.filter((p) => !p.flat).length} листових і ${cutD.filter((p) => p.flat).length} розгортки.`) && cutD.filter((p) => p.flat).length === 3,
+      ok(s11.includes(`Для default із верхнім виходом це ${cutD.length} рядки BOM: ${cutD.filter((p) => !p.flat).length} листових і ${cutD.filter((p) => p.flat).length} розгортки.`) && cutD.filter((p) => p.flat).length === 2,
         'REPORT §11: «Що ріжеться» - скільки рядків BOM default ріжеться, з них листових і розгорток, збігається з buildBOM', JSON.stringify({ rows: cutD.length, flat: cutD.filter((p) => p.flat).length }));
       const matrixMentions = [...s11.matchAll(/(\d+) пресетів × (\d+) режимів × (\d+) виходи/g)];
       ok(matrixMentions.length === 4 && matrixMentions.every((m) => +m[1] === nP && +m[2] === nM && +m[3] === 2) && nP * nM * 2 === DXF_FACTS.matrix.count && s11.includes(`Матриця ${nP} пресетів × ${nM} режимів × 2 виходи (${DXF_FACTS.matrix.count} конфігів)`),
         `REPORT §11: усі чотири згадки матриці (${nP} пресетів x ${nM} режимів x 2 виходи, ${DXF_FACTS.matrix.count} конфігів) збігаються з кодом`, JSON.stringify(matrixMentions.map((m) => m[0])));
       // §11: політики орієнтації, матриця, пояснення, чому виграш default зник.
-      const sh = DXF_FACTS.sheets, fM = DXF_FACTS.matrix, bp = fM.byPreset, at = DXF_FACTS.attrib, collar = bomD.parts.find((p) => p.name === 'Flue collar');
+      const sh = DXF_FACTS.sheets, fM = DXF_FACTS.matrix, bp = fM.byPreset, on3 = cutD.filter((p) => p.tMm === 3).reduce((a, p) => a + p.qty, 0), collar = bomD.parts.find((p) => p.name === 'Flue collar');
       ok(s11.includes(`Для default із заднім виходом \`'long'\` дає ${sh.defaultRear.long}, \`'tall'\` — ${sh.defaultRear.tall} (береться \`'${sh.defaultRear.orient}'\`)`)
-        && s11.includes(`обидві політики дають ${sh.default.auto}.`) && sh.default.long === sh.default.tall && s11.includes(`Для цієї печі виходить ${sh.big.auto} аркушів (\`'long'\` дав би ${sh.big.long})`)
-        && s11.includes(`(${fM.count} конфігів): \`'long'\` — ${fM.long} аркушів, \`'tall'\` — ${fM.tall}, \`'auto'\` — ${fM.auto}; \`'auto'\` менше за \`'long'\` у ${fM.strict} конфігах (ws3 з верхнім виходом — ${bp.ws3}, ws6 із заднім — ${bp.ws6}, ws7 — ${bp.ws7}, ws8 — ${bp.ws8}, ws9 — ${bp.ws9}), ні в одному не більше`)
+        && s11.includes(`Для default із верхнім виходом \`'long'\` дає ${sh.default.long}, \`'tall'\` — ${sh.default.tall} (береться \`'${sh.default.orient}'\`)`) && s11.includes(`Для цієї печі виходить ${sh.big.auto} аркушів (обидві політики дають однаково)`) && sh.big.long === sh.big.tall
+        && s11.includes(`(${fM.count} конфігів): \`'long'\` — ${fM.long} аркушів, \`'tall'\` — ${fM.tall}, \`'auto'\` — ${fM.auto}; \`'auto'\` менше за \`'long'\` у ${fM.strict} конфігах (ws3 з верхнім виходом — ${bp.ws3}, ws6 — ${bp.ws6}, ws8 — ${bp.ws8}, ws9 — ${bp.ws9}), ні в одному не більше`)
         && s11.includes(`у печі ${DXF_FACTS.tallWorseExample.dims} см (сталь 5 мм) \`'long'\` дає ${DXF_FACTS.tallWorseExample.long} аркуші, а \`'tall'\` — ${DXF_FACTS.tallWorseExample.tall}`) && s11.includes(`строго кращий там, де це так (${fM.strict} конфігів)`)
-        && s11.includes(`давали ${at.before}; менша заслінка сама дає ${at.gate}`) && s11.includes(`тож тепер ${at.now}`) && s11.includes(`смуга ${Math.round(collar.wCm * 10)} × ${Math.round(collar.hCm * 10)} мм з листа ${collar.tMm} мм`)
+        && s11.includes(`На листі 3 мм у default ${on3} заготовок`) && s11.includes(`смуга ${Math.round(collar.wCm * 10)} × ${Math.round(collar.hCm * 10)} мм з листа ${collar.tMm} мм`)
         && collar && Math.round(collar.wCm * 10) === 594 && Math.round(collar.hCm * 10) === 11 && collar.tMm === 3,
-      'REPORT §11: числа політик орієнтації (default, default із заднім виходом, найбільша піч, матриця long / tall / auto, ws3, ws6...ws9, приклад де tall гірший), звідки 3 аркуші default і розмір та товщина коміра збігаються з кодом', JSON.stringify({ sh, fM, at }));
+      'REPORT §11: числа політик орієнтації (default, default із заднім виходом, найбільша піч, матриця long / tall / auto, ws3, ws6...ws9, приклад де tall гірший), скільки заготовок на листі 3 мм і розмір та товщина коміра збігаються з кодом', JSON.stringify({ sh, fM, on3 }));
       // §11: заслінка primary - один абзац з числами «було / стало» для default, WS-1, WS-10.
-      const fG = DXF_FACTS.gate, sz = (o, k) => `${o[`${k}W`]} × ${o[`${k}H`]} мм`;
-      ok((sec11.match(/\*\*Заслінка primary\.\*\*/g) || []).length === 1 && s11.includes(`(${sz(fG.default, 'old')} для default, ${sz(fG.ws1, 'old')} для WS-1, ${sz(fG.ws10, 'old')} для WS-10)`)
-        && s11.includes(`${sz(fG.default, 'new')} для default, ${sz(fG.ws1, 'new')} для WS-1, ${sz(fG.ws10, 'new')} для WS-10`) && s11.includes(`лист печі (${fG.default.tMm} / ${fG.ws1.tMm} / ${fG.ws10.tMm} мм)`)
-        && s11.includes(`Площа рядка default ${nm(fG.default.oldAreaCm2, 0)} → ${nm(fG.default.newAreaCm2, 1)} см², маса ${nm(fG.default.oldMass, 2)} → ${nm(fG.default.newMass, 2)} кг; сталь у підсумку BOM default ${nm(fG.default.steelOld, 1)} → ${nm(fG.default.steelNew, 1)} кг, площа сталевих деталей ${nm(fG.default.areaOld, 2)} → ${nm(fG.default.areaNew, 2)} м²`)
-        && /gateWCm = xCm \+ ovalWCm × 0,7/.test(sec11) && /gateHCm = ovalHCm × 2,6/.test(sec11) && /Товщину заслінки у 3D \(0,7 листа\) не змінювали/.test(sec11)
-        && s11.includes(`за площею в ${Math.floor(DXF_FACTS.gateRatio.min)}–${Math.ceil(DXF_FACTS.gateRatio.max)} разів більшим за ковзну заслінку`),
-      'REPORT §11: абзац про заслінку primary - розмір рядка було / стало для default, WS-1, WS-10, маса й сталь default, відношення площ, формули, товщина 3D не змінена - збігається з кодом', JSON.stringify({ fG, ratio: DXF_FACTS.gateRatio }));
-      // §11: побічні наслідки зміни розміру рядка Primary: маса в штампі SVG (totals.totalMassKg) і допуск у примітці рядка (за найбільшим розміром деталі).
-      ok(s11.includes(`маса в штампі SVG-креслення default (\`totalMassKg\`) ${nm(fG.default.totalOld, 1)} → ${nm(fG.default.totalNew, 1)} кг`) && /const massKg = bomForMass\.totals\.totalMassKg;/.test(rd('js/bom.js'))
-        && s11.includes(`(WS-1 ±${nm(fG.ws1.tolOld, 1)} → ±${nm(fG.ws1.tolNew, 1)} мм, WS-10 ±${nm(fG.ws10.tolOld, 1)} → ±${nm(fG.ws10.tolNew, 1)} мм; у default лишається ±${nm(fG.default.tolNew, 1)} мм)`) && fG.default.tolOld === fG.default.tolNew,
-      'REPORT §11: побічні наслідки заслінки primary - маса в штампі SVG default і допуск ISO 2768-mK у примітці рядка (WS-1, WS-10, default) збігаються з кодом', JSON.stringify({ total: [fG.default.totalOld, fG.default.totalNew], tol: [fG.ws1.tolOld, fG.ws1.tolNew, fG.ws10.tolOld, fG.ws10.tolNew, fG.default.tolOld, fG.default.tolNew] }));
+      const fR = DXF_FACTS.redone, x = (a) => `${a[0]} × ${a[1]}`, three = (k) => `${x(fR.default[k])} мм для default, ${x(fR.ws1[k])} мм для WS-1, ${x(fR.ws10[k])} мм для WS-10`;
+      ok((sec11.match(/\*\*Заслінка primary\.\*\*/g) || []).length === 1 && s11.includes(`Було: ${three('gateOld')}`) && s11.includes(`Стало: ${three('gateNew')}`)
+        && s11.includes(`хід угору ${fR.default.travel} / ${fR.ws1.travel} / ${fR.ws10.travel} мм`) && s11.includes(`(${fR.default.gateOld[0]} проти ${fR.default.centres} мм між центрами овалів; щоб перекрити обидва, треба щонайменше ${fR.default.outer} мм)`) && fR.default.gateOld[0] < fR.default.centres
+        && s11.includes(`напрямні ${x(fR.default.guide)} мм`) && s11.includes(`маса рядка default 0,46 → ${nm(fR.default.gateMass, 2)} кг, площа 116,2 → ${nm(fR.default.gateArea, 1)} см²`),
+      'REPORT §11: абзац про заслінку primary - розмір було / стало для default, WS-1, WS-10, хід, напрямні, чому стара не закривала, маса й площа рядка - збігається з кодом', JSON.stringify(fR.default));
+      // §11: одна геометрія для 3D і BOM - три колишні розбіжності з числами «було / стало» (default).
+      const fd = fR.default;
+      ok(s11.includes(`засувка вторинного повітря ${fd.damperOld} × ${fd.damperOld} → ${fd.damperNew} × ${fd.damperNew} мм`) && s11.includes(`стояки ${fd.riserOld} → ${fd.riserNew} мм`)
+        && s11.includes(`одна смуга ${x(fd.stripOld)} мм → чотири рядки: верх ${x(fd.top)} мм, стінка з боку вогню ${x(fd.wall)} мм, боки ${x(fd.side)} мм (2 шт.), флоп ${x(fd.flap)} мм`)
+        && !/три заготовки/.test(report) && !/не збігається з 3D \(для default\)/.test(s11),
+      'REPORT §11: засувка вторинного повітря, стояки й air-wash «було / стало» для default збігаються з кодом; твердження про три заготовки, що не збігаються з 3D, прибрано', JSON.stringify(fd));
+      // §11: побічні наслідки: маса в штампі SVG (totals.totalMassKg), сталь і площа в підсумках.
+      ok(s11.includes(`маса в штампі SVG-креслення default (\`totalMassKg\`) 296,4 → ${nm(fR.default.totals.totalMassKg, 1)} кг`) && /const massKg = bomForMass\.totals\.totalMassKg;/.test(rd('js/bom.js'))
+        && s11.includes(`сталь у підсумку BOM default 190,2 → ${nm(fR.default.totals.steelMassKg, 1)} кг, площа сталевих деталей 5,30 → ${nm(fR.default.totals.steelAreaM2, 2)} м²`),
+      'REPORT §11: побічні наслідки виправлення - маса в штампі SVG, сталь і площа в підсумках default збігаються з кодом', JSON.stringify(fd.totals));
+      ok(s11.includes(`(WS-1 ±${nm(fR.ws1.gateTolOld, 1)} → ±${nm(fR.ws1.gateTol, 1)} мм; у default і WS-10 лишається ±${nm(fR.default.gateTol, 1)} мм)`) && fR.default.gateTolOld === fR.default.gateTol && fR.ws10.gateTolOld === fR.ws10.gateTol,
+        'REPORT §11: допуск ISO 2768-mK у примітці рядка Primary (WS-1, WS-10, default) збігається з кодом', JSON.stringify(['default', 'ws1', 'ws10'].map((k) => [fR[k].gateTolOld, fR[k].gateTol])));
+      // §11: ВІДКРИТЕ (air-wash: чим модель відрізняється від щілини, що не спроєктовано, де короб заважає) - числа з коду.
+      const op = DXF_FACTS.open, o11 = s11.slice(s11.indexOf('**Відкрите, потрібне рішення власника.**')), up = op.air['start-up'], hi = op.air.high, th = op.throat;
+      ok(o11.length > 100 && op.otherModes && up.gap === 2.4 && up.intake === 85 && hi.gap === 2 && hi.intake === 80
+        && up.heightPct > 0 && hi.heightPct < 0 && up.areaPct > 0 && hi.areaPct < 0 && up.minPct < 0 && up.maxPct > 0 && hi.maxPct < 0
+        && o11.includes(`у start-up це ${nm(up.gap, 1)} см × ${up.intake} %, тобто на ${up.heightPct} % вище за прорізані ${nm(AIR_WASH_SLOT_H_CM, 1)} см, у high ${nm(hi.gap, 1)} см × ${hi.intake} % — на ${-hi.heightPct} % нижче`)
+        && o11.includes(`за площею (разом із різницею ширини) в default у start-up на ${up.areaPct} % більше (${up.model} проти ${up.cut} см²), у high на ${-hi.areaPct} % менше (${hi.model} проти ${hi.cut} см²); у WS-1…WS-10 у start-up від −${-up.minPct} до +${up.maxPct} %, у high на ${-hi.maxPct}–${-hi.minPct} % менше`)
+        && o11.includes(`при ${th.overnight.intake} % (overnight) прохід уже ${nm(th.overnight.mm, 1)} мм (модель бере ${nm(th.overnight.modelMm, 1)} мм), при ${th.medium.intake} % (medium) ${nm(th.medium.mm, 1)} мм (модель ${nm(th.medium.modelMm, 1)} мм), при ${th['start-up'].intake} % (start-up) ${nm(th['start-up'].mm, 1)} мм (модель ${nm(th['start-up'].modelMm, 1)} мм)`),
+      'REPORT §11: модель проти щілини - на скільки модель припускає більше повітря (start-up, high; висота й площа) і прохід за заслінкою в інших режимах - збігається з кодом', JSON.stringify({ air: op.air, throat: th }));
+      ok(/Вихід короба донизу відкритий на всю глибину, це не вузьке сопло/.test(o11) && /Підшипники осі й пружинну шайбу, що тримає положення, не спроєктовано/.test(o11) && /два упорні кільця/.test(o11)
+        && /Фіксатора й ручки заслінки primary не спроєктовано/.test(o11) && /Шви напрямних, упора й заслінки air-wash з віссю не входять у метри зварювання/.test(o11)
+        && Object.keys(buildWeldPlan(cfgD).byPart).length >= 5 && !Object.keys(buildWeldPlan(cfgD).byPart).some((n) => /Напрямні|Упор|заслінк|Вісь|ручка/i.test(n))
+        && o11.includes(`у default з дверцятами ${op.baffle.from}–${op.baffle.to} см`) && op.baffle.n === op.baffle.to - op.baffle.from + 1,
+      'REPORT §11: не спроєктовано підшипники й пружинну шайбу осі (осьове положення тримають кільця), шви; вихід короба не сопло; з якими низькими дверцятами короб заходить у бафль', JSON.stringify(op.baffle));
+      ok(op.hitDefault && op.hitDefault.valid && op.hitWs1 && op.hitWs1.valid && s11.includes(`у default з висотою дверцят від ${op.hitDefault.dh} см, у WS-1 — від ${op.hitWs1.dh} см`)
+        && op.narrowValid && op.narrowStopMm === 0.2 && s11.includes(`упор виходить за дно на ${nm(op.narrowStopMm, 1)} мм`)
+        && !/безпечн\S* закрив/i.test(s11) && !/щілин\S* на всю ширину/i.test(report + readme) && !/суцільна щілина над\s+склом/.test(report),
+      'REPORT §11: з яких дверцят короб air-wash заходить у димову полицю (конфіг лишається чинним) і вихід упора за дно у вузькій печі збігаються з кодом; неправдивих тверджень про щілину немає', JSON.stringify(op));
+      // Застарілих тверджень про непрацюючий air-wash у документах немає; нова конструкція описана.
+      const allDocs = `${report} ${readme} ${agents}`.replace(/\s+/g, ' ');
+      ok(!/повітрю (в кожух )?немає звідки зайти|вхід повітря не спроєкт|не є робочим|нинішньому вигляді не працює|такому вигляді не працює|намальован\S* в 3D щілин|щілина в 3D лише намальована|смуга всередині кожуха|Air-wash бокова ручка \+ тяга|Щілину air-wash не ріжемо/i.test(allDocs)
+        && /щілин\S* 20 мм/.test(report) && /щілин\S* 20 мм/.test(readme) && !/прорізана щілина 14 мм|щілина \*\*14 мм|сталою — 14 мм/.test(allDocs) && /вісь Ø8/i.test(report) && /вісь Ø8/i.test(readme) && /HEAT_SHIELD_OFFSET_CM/.test(agents),
+      'REPORT, README, AGENTS: застарілих тверджень («вхід не спроєктований», смуга всередині кожуха) немає; щілина 20 мм, вісь Ø8 і константа екрана описані');
+      // §11: чесні обмеження виправлення.
+      const sl = DXF_FACTS.slider;
+      ok(/нічого не перекриває/.test(s11) && /1,2 мм на метр на 100 °C/.test(s11) && /Напрямні й фіксатор не випробувані/.test(s11) && /preheatLengthCm/.test(s11) && /жодного випробування в залізі/i.test(s11)
+        && s11.includes(`на 20 % відкриває ${sl.default[0]} % щілини в default, ${sl.ws10[0]} % у WS-10 і ${sl.ws5[0]} % у WS-1…WS-5, а на 100 % — лише ${sl.default[1]} % у default, ${sl.ws1[1]} % у WS-1 і ${sl.ws10[1]} % у WS-10`) && sl.ws1[0] === 0 && sl.ws5[0] === 0,
+        'REPORT §11: обмеження - засувка вторинного повітря нічого не перекриває, повзун відкриває менше, ніж показує повзунок, модель бере preheatLengthCm, напрямні й фіксатор не випробувані, видовження 1,2 мм/м на 100 °C, без випробувань у залізі');
       // §11: числа розділу «Аркуші» - для печей після designInternals; без нього default має інший димохід і комір.
       const cfgRaw = normalizeConfig(clone(defaultConfig)), collarRaw = buildBOM(cfgRaw, null, 'en').parts.find((p) => p.name === 'Flue collar'), mmOf = (p) => `${Math.round(p.wCm * 10)} × ${Math.round(p.hCm * 10)} мм`;
       ok(collarRaw && s11.includes(`наприклад, у default димохід Ø${nm(cfgRaw.chimney.diameterCm, 0)} замість Ø${nm(cfgD.chimney.diameterCm, 1)}, а комір ${mmOf(collarRaw)} замість ${mmOf(collar)}`) && cfgRaw.chimney.diameterCm !== cfgD.chimney.diameterCm && s11.includes('для печей після `designInternals`, як їх будує застосунок'),
@@ -4716,22 +5292,15 @@ function names0() { return Object.keys(MODEL_PRESETS); }
     }
     ok(/4\. Для майстра \(\*\*шматок 1 \(DXF для різу\) виконано\*\*, див\. REPORT §11/.test(roadmap), 'ROADMAP: фаза 4 позначена «шматок 1 (DXF для різу) виконано»');
     {
-      const s11f = sec11.replace(/\s+/g, ' '), cfgM = designInternals(normalizeConfig(clone(defaultConfig))), pm = buildBOM(cfgM, null, 'en').parts;
-      const mmP = (re) => { const p = pm.find((q) => re.test(q.name)); return [Math.round(p.wCm * 10), Math.round(p.hCm * 10)]; };
-      const dm = mmP(/damper/), rs = mmP(/risers/), aw = mmP(/Air-wash slit/);
-      ok(s11f.includes('труби купуються готовими (рішення власника)') && /Труби[^.]*купують готовими/.test(agents)
-        && s11f.includes(`засувка вторинного повітря ${dm[0]} × ${dm[1]} мм`) && s11f.includes(`стояки ${rs[1]} мм замість 455 мм`) && s11f.includes(`кожух air-wash ${aw[0]} × ${aw[1]} мм`),
-      'REPORT §11 і AGENTS: труби купуються готовими; три заготовки, що не збігаються з 3D (засувка вторинного повітря, стояки, кожух air-wash), названі з розмірами з BOM', JSON.stringify({ dm, rs, aw }));
-      // Решта чисел того ж абзацу: ширина 3D-кожуха air-wash, заслінка primary проти овалів, повзун нижнього входу за низьких ніжок.
-      const sc = cfgM.materials.steelThicknessMm / 10, shroudMm = Math.round((Math.max(10, doorOpening(cfgM, sc).openingW * (cfgM.airWash.slotWidthPct / 100)) + 3) * 10);
-      const po = primaryOvalLayout(cfgM, sc), gateMm = Math.round(po.gateWCm * 10), centresMm = Math.round(po.xCm * 20), outerMm = Math.round((po.xCm * 2 + po.ovalWCm) * 10);
+      const s11f = sec11.replace(/\s+/g, ' ');
+      ok(s11f.includes('труби купуються готовими (рішення власника)') && /Труби[^.]*купують готовими/.test(agents), 'REPORT §11 і AGENTS: труби купуються готовими');
+      // Повзун нижнього входу за низьких ніжок.
       const sliderDiff = [4.5, 5, 5.5, 6].map((leg) => {
         const c = designInternals((() => { const x = normalizeConfig(clone(defaultConfig)); x.dimensions.legHeightCm = leg; return x; })()), g = bottomIntakeGeometry(c);
         return Math.round((buildBOM(c, null, 'en').parts.find((p) => /slider/i.test(p.name)).hCm - Math.min(g.ductH - 0.2, g.slotH + 1.2)) * 10);
       });
-      ok(s11f.includes(`кожух завширшки ${shroudMm} мм із чотирьох пластин`) && s11f.includes(`(${gateMm} проти ${centresMm} мм; щоб перекрити обидва повністю, треба ${outerMm} мм)`) && gateMm < centresMm
-        && s11f.includes('за ніжок 4,5–5,5 см повзун нижнього входу в BOM і DXF на 4 мм вищий, ніж у 3D') && sliderDiff.join() === '4,4,4,0',
-      'REPORT §11: ширина 3D-кожуха air-wash, заслінка primary проти овалів і повзун нижнього входу за ніжок 4,5-5,5 см збігаються з кодом', JSON.stringify({ shroudMm, gateMm, centresMm, outerMm, sliderDiff }));
+      ok(s11f.includes('за ніжок 4,5–5,5 см повзун нижнього входу в BOM і DXF на 4 мм вищий, ніж у 3D') && sliderDiff.join() === '4,4,4,0',
+        'REPORT §11: повзун нижнього входу за ніжок 4,5-5,5 см - різниця BOM і 3D збігається з кодом', JSON.stringify({ sliderDiff }));
     }
   }
   // ---- Правки за рецензіями фази 3 ----

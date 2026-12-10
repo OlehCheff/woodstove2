@@ -1,6 +1,6 @@
 // PhysicsModel v5 — оціночна airflow/thermal модель, не CFD і не сертифікація.
 import { EFFICIENCY_LOW_PCT, CREOSOTE_WARN_C, CREOSOTE_DANGER_C, CONNECTOR_MAX_CM, STEEL_THIN_MM, PHI_RICH_WARN, PHI_LEAN_INFO, PHI_TARGET } from './thresholds.js';
-import { OPERATION_PRESETS, rearOutletLayout, bottomIntakeGeometry, INTAKE_MIN_STOP_PCT, INTAKE_SLOT_RATIO } from './config.js';
+import { OPERATION_PRESETS, rearOutletLayout, bottomIntakeGeometry, hasDoorGlass, INTAKE_MIN_STOP_PCT, INTAKE_SLOT_RATIO } from './config.js';
 
 // Розмір закладки (fillFactor) лежить в OPERATION_PRESETS (config.js), а не тут:
 // її звідти і так перекриває spread, тож колишній дубль був мертвим. burnFactor
@@ -246,8 +246,10 @@ export const PhysicsModel = {
 
     const primaryPct = numOr(config?.primaryAir?.openPct, 52);
     const secondaryPct = numOr(config?.operation?.secondaryAirPct, 55);
+    // Дверцята без скла: air-wash немає - його площа, частка повітря ложа, швидкість, покриття й підігрів дорівнюють нулю.
+    const hasWash = hasDoorGlass(config);
     const washGap = numOr(config?.airWash?.gapCm, 1.4);
-    const washIntake = numOr(config?.airWash?.intakePct, 60);
+    const washIntake = hasWash ? numOr(config?.airWash?.intakePct, 60) : 0;
     const washWidthPct = numOr(config?.airWash?.slotWidthPct, 94);
     const baffleFlow = numOr(config?.baffle?.airflowPct, 55);
     const baffleGap = numOr(config?.baffle?.frontGapCm, 6);
@@ -287,7 +289,7 @@ export const PhysicsModel = {
     const primaryOpeningAreaCm2 = circleArea(+config?.primaryAir?.holeDiameterCm || 1.2) * (+config?.primaryAir?.holeCount || 8) * primaryPct / 100;
     const secondaryOpeningAreaCm2 = circleArea(+secondary.holeDiameterCm || 0.7) * (+secondary.holeCount || 10) * (baffleFlow / 100);
     const doorWidth = Math.max(20, Math.min(+config?.door?.widthCm || 42, w - steelCm * 4));
-    const slotWidthCm = doorWidth * washWidthPct / 100;
+    const slotWidthCm = hasWash ? doorWidth * washWidthPct / 100 : 0;
     const airWashOpeningAreaCm2 = slotWidthCm * washGap * washIntake / 100;
     // Tertiary: окремі дрібні отвори у найгарячішій зоні (фінальне догорання CO).
     const tertiaryAreaCm2 = tertiaryCfg.enabled ? circleArea(+tertiaryCfg.holeDiameterCm || 0.5) * (+tertiaryCfg.holeCount || 8) : 0;
@@ -398,14 +400,14 @@ export const PhysicsModel = {
     const stackVelocityMs = clamp(0.75 * Math.sqrt(Math.max(draftFitPa, 0.1)), 1, 7);
     const draftFlowM3s = clamp((chimneyAreaCm2 / 10000) * stackVelocityMs, 0.003, 0.2);
     const secondaryVelocityMs = clamp((draftFitPa * 0.12) / Math.max(secondaryOpeningAreaCm2, 0.4), 0.05, 8);
-    const airWashVelocityMs = clamp((draftFitPa * 0.04) / Math.max(airWashOpeningAreaCm2 / 10, 0.6), 0.05, 5);
+    const airWashVelocityMs = hasWash ? clamp((draftFitPa * 0.04) / Math.max(airWashOpeningAreaCm2 / 10, 0.6), 0.05, 5) : 0;
 
     const secondaryDemandCm2 = clamp(fireboxLiters * 0.006, 0.4, 2.0);
     const secondaryCoverage = clamp(secondaryTotalAreaCm2 / secondaryDemandCm2, 0, 1.5);
     const airWashCoverage = clamp(airWashOpeningAreaCm2 / Math.max(doorWidth * 0.9, 1), 0, 1.5);
     const bafflePreheatBonus = baffleHeightNorm * 25 + baffleAngleNorm * 15;
     const secondaryPreheatC = clamp(20 + (+secondary.preheatLengthCm || 55) * 1.9 + flame * 95 + bafflePreheatBonus, 60, 420);
-    const airWashPreheatC = clamp(20 + (+airWash.preheatLengthCm || 45) * 1.7 + flame * 65, 50, 340);
+    const airWashPreheatC = hasWash ? clamp(20 + (+airWash.preheatLengthCm || 45) * 1.7 + flame * 65, 50, 340) : 0;
     const equivalenceRatio = 1 / lambda;
     const staging = clamp((secondaryPct - 20) * 0.06 + (baffleFlow - 50) * 0.04, -4, +5);
     const draftBonus = (clamp(flueH / 5, 0.7, 1.4) - 1) * 6;
@@ -522,7 +524,7 @@ export const PhysicsModel = {
       warnings.push({ level: 'danger', code: 'OVERHEAT_RISK', message: `Перегрів: висока потужність при сталі ≤${STEEL_THIN_MM} мм.` });
     if (efficiencyPct < EFFICIENCY_LOW_PCT && mode !== 'overnight')
       warnings.push({ level: 'warn', code: 'INEFFICIENT_MODE', message: `Неефективний режим: ККД < ${EFFICIENCY_LOW_PCT}%.` });
-    if (washGap < 0.9 && flame > 0.75)
+    if (hasWash && washGap < 0.9 && flame > 0.75)
       warnings.push({ level: 'warn', code: 'DIRTY_GLASS', message: 'Закопчення скла: вузький air-wash при сильному полум’ї.' });
     // Порівнюємо з тим самим округленням, що показує повідомлення (1 знак): інакше при 7.96 Па
     // воно писало б «Слабка тяга (8 Па)». Для overnight поріг нижчий (DRAFT_WEAK_OVERNIGHT_PA).
@@ -536,7 +538,7 @@ export const PhysicsModel = {
       warnings.push({ level: 'warn', code: 'SECONDARY_COLD', message: 'Secondary air недостатньо підігрівається перед догоранням.' });
     if (airWashVelocityMs > 2.0 && washWidthPct < 80)
       warnings.push({ level: 'warn', code: 'AIRWASH_JETS', message: 'Air-wash може працювати струменями: розширте slot або зменште intake.' });
-    if (airWashCoverage < 0.55 && mode !== 'overnight')
+    if (hasWash && airWashCoverage < 0.55 && mode !== 'overnight')
       warnings.push({ level: 'warn', code: 'AIRWASH_LOW', message: 'Недостатнє покриття скла повітряною завісою.' });
     if (mode === 'start-up' && burnTimeHours > STARTUP_LONG_H)
       warnings.push({ level: 'info', code: 'STARTUP_LONG', message: 'Start-up з довгим горінням — перевірте подачу повітря.' });
@@ -823,8 +825,10 @@ export function fitAirToPhi(config, target = PHI_TARGET) {
   const s0 = +config?.operation?.secondaryAirPct || 0;
   const w0 = +config?.airWash?.intakePct || 0;
   const bed0 = PhysicsModel.evaluate(config).breakdown.fuelBedAir;
+  // Без скла air-wash немає: тюнер його не крутить (лишає записане значення), підбирає лише primary й secondary.
+  const washSteps = hasDoorGlass(config) ? [10, 20, 30, 40, 50, 60, 70, 80, 90, 100] : [w0];
   let best = null;
-  for (let p = 15; p <= 95; p += 5) for (let s = INTAKE_MIN_STOP_PCT; s <= 90; s += 10) for (let w = 10; w <= 100; w += 10) {
+  for (let p = 15; p <= 95; p += 5) for (let s = INTAKE_MIN_STOP_PCT; s <= 90; s += 10) for (const w of washSteps) {
     const probe = {
       ...config,
       primaryAir: { ...config?.primaryAir, openPct: p },

@@ -27,7 +27,7 @@ export function computeTestBurnCore(predicted, test) {
 
 // Повертає [{ code, severity: 'error'|'warn'|'info', values, suspect? }]. 'error' = запис у журнал блокується;
 // suspect = підозрілий вимір (запис потребує підтвердження й позначається в журналі).
-export function checkTestBurnPlausibility(r) {
+export function checkTestBurnPlausibility(r, { hasGlass = true } = {}) {
   const out = [];
   const { predicted, test } = r;
   if (r.hasMeasurement) {
@@ -55,7 +55,8 @@ export function checkTestBurnPlausibility(r) {
       out.push({ code: 'TB_POWER_FAR', severity: 'warn', suspect: true, values: { measuredKw: r.measuredPower, predictedKw: pred, ratio } });
     }
   }
-  if (test.glassTempC > test.stoveTopTempC) {
+  // Дверцята без скла: T скла нема чого міряти й перевіряти.
+  if (hasGlass && test.glassTempC > test.stoveTopTempC) {
     out.push({ code: 'TB_TEMP_ORDER', severity: 'warn', values: { glass: test.glassTempC, top: test.stoveTopTempC } });
   }
   return out;

@@ -1,7 +1,7 @@
 // woodstove2 app: сцена + UI + креслення SVG + тур + експорт
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { defaultConfig, saveConfig, normalizeConfig, applyModePreset, applyModelPreset, validateConfig, rearOutletLayout, encodeConfig, getByPath, setByPath, OPERATION_PRESETS, MODEL_PRESETS } from './config.js';
+import { defaultConfig, saveConfig, normalizeConfig, applyModePreset, applyModelPreset, validateConfig, rearOutletLayout, encodeConfig, getByPath, setByPath, hasDoorGlass, OPERATION_PRESETS, MODEL_PRESETS } from './config.js';
 import { PhysicsModel, compareOutlets, fitAirToPhi, MODEL_VERSION } from './physics-model.js';
 import { bootState } from './persist.js';
 import { parseConfigText, applyImported, LIMITS } from './sanitize.js';
@@ -354,14 +354,17 @@ function renderPhysics() {
   document.getElementById('m-draft').textContent = `${r.metrics.draftPa} ${t('unitPa')} · ${r.metrics.fireboxLiters} ${t('unitL')}`;
   document.getElementById('m-secondary-area').textContent = `${r.metrics.secondaryOpeningAreaCm2} cm²`;
   document.getElementById('m-secondary-velocity').textContent = `${r.metrics.secondaryVelocityMs} m/s`;
-  document.getElementById('m-airwash-area').textContent = `${r.metrics.airWashOpeningAreaCm2} cm²`;
-  document.getElementById('m-airwash-velocity').textContent = `${r.metrics.airWashVelocityMs} m/s`;
+  // Дверцята без скла: air-wash немає, тож замість нулів його клітинки показують прочерк.
+  const washCells = hasDoorGlass(config);
+  document.getElementById('m-airwash-area').textContent = washCells ? `${r.metrics.airWashOpeningAreaCm2} cm²` : '—';
+  document.getElementById('m-airwash-velocity').textContent = washCells ? `${r.metrics.airWashVelocityMs} m/s` : '—';
   // Усі модельні температури блоку Expert (T повітря після підігріву, допалювання, за теплообмінником, вхід і вихід
   // димоходу) ставляться з реєстру js/temperatures.js: підпис, джерело й місце в тракті живуть там, а не по рядках.
   for (const row of MODEL_TEMPS) {
     const el = row.cell ? document.getElementById(row.cell) : null;
     if (el) el.textContent = `${r.metrics[row.metric]} °C`;
   }
+  if (!washCells) document.getElementById('m-airwash-preheat').textContent = '—';
   document.getElementById('m-residence').textContent = `${r.metrics.gasResidenceSeconds} s`;
   document.getElementById('m-flue-loss').textContent = `${r.metrics.flueLossPct}%`;
   document.getElementById('m-thermal-eff').textContent = `${r.metrics.combustionEfficiencyPct}% → ${r.metrics.efficiencyPct}%`;
@@ -480,9 +483,11 @@ function renderTestBurn() {
   if (recommendation) recommendation.textContent = `${t('recommendedLoad')}: ${predicted.metrics.recommendedLoadKg} ${t('unitKg')} · ${t('maxLoad')}: ${predicted.metrics.maxLoadKg} ${t('unitKg')}`;
   // Три температури — ВАШІ виміри (у модель не входять): кожна з назвою, а не голі числа (раніше «260°C / 420°C / 180°C»).
   // Дим — не вимір, а 3D-налаштування, тому відокремлений крапкою з комою й позначений (3D).
-  const readings = USER_TEMPS.map((row) => `${t(row.short)} ${test[row.field]}°C`).join(' · ');
+  // Дверцята без скла: T скла в підсумок не входить.
+  const userTemps = USER_TEMPS.filter((row) => row.key !== 'glass' || hasDoorGlass(config));
+  const readings = userTemps.map((row) => `${t(row.short)} ${test[row.field]}°C`).join(' · ');
   // Слайдери мають початкові значення; доки їх не змінили, це приклад, а не «ваші виміри».
-  const isExample = USER_TEMPS.every((row) => test[row.field] === defaultConfig.testBurn[row.field]);
+  const isExample = userTemps.every((row) => test[row.field] === defaultConfig.testBurn[row.field]);
   const tempSummary = `${t(isExample ? 'tbExampleReadings' : 'tbYourReadings')}: ${readings}; ${t('smokeShort')} (3D) ${test.smokeOpacityPct}%`;
   if (!r.hasMeasurement) {
     setHtml(target, html`<div><b>${t('predicted')}:</b> ${predicted.metrics.heatOutputKw} ${t('unitKw')} · ${predicted.metrics.efficiencyPct}% (${t('modelBurnHours')} ${predicted.metrics.burnTimeHours} ${t('unitH')})</div>
@@ -498,7 +503,7 @@ function renderTestBurn() {
 }
 
 function plausibilityList(r) {
-  const items = checkTestBurnPlausibility(r);
+  const items = checkTestBurnPlausibility(r, { hasGlass: hasDoorGlass(config) });
   if (!items.length) return '';
   const dict = TB_TXT[getLang()] || TB_TXT.uk;
   return html`<ul class="tb-warn">${items.map((i) => html`<li class="${i.severity}">${dict[i.code](i.values)}</li>`)}</ul>`;
@@ -771,7 +776,8 @@ function renderPhiGauge(m, mode = config.operation.mode) {
   label.textContent = `Φ = ${phiShown.toFixed(2)}`;
   const phiSpan = document.createElement('span');
   if (st.tone === 'ok') phiSpan.style.color = '#86efac';
-  phiSpan.textContent = t(st.key);
+  // Тексти «мало / забагато повітря» радять крутити air-wash; без скла його немає - окремий варіант.
+  phiSpan.textContent = t(!hasDoorGlass(config) && (st.key === 'phiRich' || st.key === 'phiLean') ? `${st.key}NoWash` : st.key);
   status.replaceChildren(phiSpan);
 }
 
@@ -1029,14 +1035,25 @@ function syncUI() {
   if (bottomIntakeEl) bottomIntakeEl.checked = config.secondaryAir.bottomIntake !== false;
   document.getElementById('catalystEnabled').checked = config.combustion.catalyst.enabled;
   const calExcl = document.getElementById('excludeStartUp'); if (calExcl) calExcl.checked = config.calibration.excludeStartUp;
+  syncGlass();
   renderModeHint();
+}
+// Дверцята без скла: air-wash не робиться, тож його притік і «як вторинне повітря» вимкнені, а підказка Φ-тюнера - без нього.
+function syncGlass() {
+  const glass = hasDoorGlass(config);
+  document.getElementById('doorGlass').checked = glass;
+  for (const id of ['airWashIntakePct', 'washAsSecondary']) document.getElementById(id).disabled = !glass;
+  // Колір скла й вимір T скла без скла нічого не змінюють - теж вимкнені.
+  for (const id of ['glassColor', 'glassTempC']) document.getElementById(id).disabled = !glass;
+  const note = document.getElementById('intakeNote');
+  if (note) { note.dataset.i18n = glass ? 'intakeNote' : 'intakeNoteNoWash'; note.textContent = t(note.dataset.i18n); }
 }
 // Рядок режиму під перемикачем: усі три важелі Φ. Air-wash — головний (≈78 % відкритої
 // площі входів), тож без нього рядок вводив в оману; оновлюється й під час руху
-// слайдерів Φ-тюнера, а не лише в syncUI.
+// слайдерів Φ-тюнера, а не лише в syncUI. Дверцята без скла: air-wash немає, його не показуємо.
 function renderModeHint() {
   const el = document.getElementById('modeHint'); if (!el) return;
-  el.textContent = `${config.operation.mode} · primary ${Math.round(config.primaryAir.openPct)}% · secondary ${Math.round(config.operation.secondaryAirPct)}% · air-wash ${Math.round(config.airWash.intakePct)}%`;
+  el.textContent = `${config.operation.mode} · primary ${Math.round(config.primaryAir.openPct)}% · secondary ${Math.round(config.operation.secondaryAirPct)}%${hasDoorGlass(config) ? ` · air-wash ${Math.round(config.airWash.intakePct)}%` : ''}`;
 }
 // Динамічний імпорт експортера може впасти (немає мережі, CDN, SRI не збігся): кажемо про це.
 function exportFailed(e) { console.error('export failed:', e); showNotice('exportLoadFailed', 'error'); }
@@ -1159,6 +1176,12 @@ function bindUI() {
   });
   document.getElementById('aeroFlow').addEventListener('change', (e) => {
     config.flow.aero = e.target.checked; saveConfig(config);
+  });
+  // Скло в дверцятах: без нього зникають щілина, кожух, заслінка, вісь і отвори air-wash, тож 3D і фізику перебудовуємо.
+  document.getElementById('doorGlass').addEventListener('change', (e) => {
+    config.door.glass = e.target.checked; saveConfig(config);
+    syncUI(); cache.clear(); rebuildStove(); renderPhysics();
+    if (config.viewMode !== '3d') renderOverlaySVG();
   });
   document.getElementById('washAsSecondary').addEventListener('change', (e) => {
     config.combustion.washAsSecondary = e.target.checked; saveConfig(config); renderPhysics();

@@ -1,6 +1,6 @@
 // Побудова печі: чиста функція (THREE, cfg) → { group, refs }. Без глобалів.
 import * as THREE from 'three';
-import { doorOpening, rearOutletLayout, cleanoutPortLayout, primaryOvalLayout, bottomIntakeGeometry, secondaryHolePattern, baffleAngleSizeCm, LEG_SIZE_CM, LEG_INSET_CM } from './config.js';
+import { doorOpening, rearOutletLayout, cleanoutPortLayout, primaryOvalLayout, bottomIntakeGeometry, secondaryHolePattern, baffleAngleSizeCm, primaryGateLiftCm, secondaryDamperLayout, secondaryRiserLayout, airWashLayout, hasDoorGlass, doorGlassSize, smokeHoodY, LEG_SIZE_CM, LEG_INSET_CM, HEAT_SHIELD_OFFSET_CM } from './config.js';
 
 function mat(cache, key, make) {
   if (!cache.has(key)) cache.set(key, make());
@@ -102,10 +102,11 @@ export function buildStove(cfg, cache = new Map()) {
     piece.position.set(px, py, 0);
     frontPanel.add(piece);
   };
-  addFrontPiece(sideW, h, -w / 2 + sideW / 2, h / 2);
-  addFrontPiece(sideW, h, w / 2 - sideW / 2, h / 2);
+  // Бічні смуги - лише до верху отвору, панель «над дверима» - на всю ширину печі (щілина air-wash ширша за отвір).
+  addFrontPiece(sideW, openingTop, -w / 2 + sideW / 2, openingTop / 2);
+  addFrontPiece(sideW, openingTop, w / 2 - sideW / 2, openingTop / 2);
   addFrontPiece(openingW, openingBottom, 0, openingBottom / 2);
-  addFrontPiece(openingW, h - openingTop, 0, openingTop + (h - openingTop) / 2);
+  addFrontPiece(w, h - openingTop, 0, openingTop + (h - openingTop) / 2);
   frontPanel.position.z = frontZ;
   shell.add(frontPanel);
   const seal = new THREE.Group(); seal.name = 'doorSeal';
@@ -194,38 +195,50 @@ export function buildStove(cfg, cache = new Map()) {
 
   const airSystems = new THREE.Group(); airSystems.name = 'airSystems';
 
-  // ---- PRIMARY: два овальні отвори в передній плиті ПІД дверцятами + ковзна заслінка (синя) ----
-  const { yCm: primaryY, ovalWCm: ovalW, ovalHCm: ovalH, xCm: ovalX, gateWCm: gateW, gateHCm: gateH } = primaryOvalLayout(cfg, steelT);
+  // ---- PRIMARY: два овальні отвори в передній плиті ПІД дверцятами + одна заслінка на обидва, ходить угору (синя) ----
+  const gate = primaryOvalLayout(cfg, steelT);
+  const { yCm: primaryY, ovalWCm: ovalW, ovalHCm: ovalH, xCm: ovalX, gateWCm: gateW, gateHCm: gateH, gateTCm: gateT, guideHCm: guideH, guideYCm: guideY } = gate;
   for (const ox of [-ovalX, ovalX]) {
-    const hole = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, steelT * 1.8, 16), holeM);
-    hole.scale.set(ovalW / 2, ovalH / 2, 1);
+    // отвір - у товщині передньої плити, не виступає перед нею: інакше «просвічував» би крізь заслінку
+    const hole = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, steelT + 0.02, 16), holeM);
+    // масштаб застосовується до повороту: x - ширина, y - вісь циліндра (товщина), z - після повороту висота овала
+    hole.scale.set(ovalW / 2, 1, ovalH / 2);
     hole.rotation.x = Math.PI / 2;
-    hole.position.set(ox, primaryY, d / 2 + steelT * 0.15);
+    hole.position.set(ox, primaryY, d / 2 - steelT / 2);
     airSystems.add(hole);
   }
-  const shutter = plate(gateW, gateH, steelT * 0.7, ductM);
-  shutter.position.set(-gateW * 0.5 + gateW * (cfg.primaryAir.openPct / 100), primaryY, d / 2 + steelT * 0.8);
+  const gateY = primaryY + primaryGateLiftCm(gate, cfg.primaryAir.openPct);
+  const shutter = plate(gateW, gateH, gateT, ductM);
+  shutter.position.set(0, gateY, d / 2 + 0.02 + gateT / 2);
   shutter.name = 'primaryShutter'; airSystems.add(shutter);
-  const primaryRod = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 3, 10), ductM);
+  // напрямні по боках: прокладка 4 мм поруч із пластиною + накладка 3 мм поверх її краю
+  for (const s of [-1, 1]) {
+    const spacer = plate(0.9, guideH, 0.4, ductM);
+    spacer.position.set(s * (gateW / 2 + 0.55), guideY, d / 2 + 0.2); airSystems.add(spacer);
+    const cover = plate(1.5, guideH, 0.3, ductM);
+    cover.position.set(s * (gateW / 2 + 0.25), guideY, d / 2 + 0.55); airSystems.add(cover);
+  }
+  // нижній упор: тримає пластину в положенні «закрито», без нього вона випала б із напрямних
+  const gateStop = plate(gate.stopWCm, gate.stopHCm, gate.stopTCm, ductM);
+  gateStop.position.set(0, gate.stopYCm, d / 2 + gate.stopTCm / 2);
+  gateStop.name = 'primaryStop'; airSystems.add(gateStop);
+  const primaryRod = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 2, 10), ductM);
   primaryRod.rotation.x = Math.PI / 2;
-  primaryRod.position.set(shutter.position.x, primaryY, d / 2 + steelT * 1.6);
+  primaryRod.position.set(0, gateY, d / 2 + gateT + 1);
   airSystems.add(primaryRod);
-  const primaryHandle = new THREE.Mesh(new THREE.SphereGeometry(clamp(h * 0.028, 0.9, 1.6), 14, 14), primaryAirM);
-  primaryHandle.position.set(shutter.position.x, primaryY, d / 2 + steelT * 2.5);
+  const knobR2 = clamp(h * 0.028, 0.9, 1.6);
+  const primaryHandle = new THREE.Mesh(new THREE.SphereGeometry(knobR2, 14, 14), primaryAirM);
+  primaryHandle.position.set(0, gateY, d / 2 + gateT + 2 + knobR2 * 0.5);
   primaryHandle.name = 'primaryHandle'; airSystems.add(primaryHandle);
 
   // ---- SECONDARY: два задні підігрівальні стояки + поперечна SS-труба з отворами під бафлем ----
   const secondary = new THREE.Group(); secondary.name = 'secondaryAirPreheat';
   const intake = bottomIntakeGeometry(cfg);
-  const secTubeY = Math.max(18, baffleY - clamp(baffleY * 0.12, 3, 6));
+  const riserGeom = secondaryRiserLayout(cfg);
+  const { secTubeY, riserH, y0: riserY0, lenCm: riserLen } = riserGeom;
   const secTubeZ = -innerD * 0.08;
-  const riserH = Math.max(10, Math.min(cfg.secondaryAir.preheatLengthCm, secTubeY - 8));
   const riserZ = -innerD / 2 + cfg.secondaryAir.channelDepthCm / 2;
   const riserX = Math.max(2, innerW / 2 - cfg.secondaryAir.channelWidthCm / 2 - 1);
-  // З нижнім входом стояк стоїть на днищі (над отвором, крізь який його годує
-  // канал), без нього — висить на 8 см, як і раніше.
-  const riserY0 = intake.buildable ? steelT : 8;
-  const riserLen = 8 + riserH - riserY0;
   for (const x of [-riserX, riserX]) {
     const riser = plate(cfg.secondaryAir.channelWidthCm, riserLen, cfg.secondaryAir.channelDepthCm, innerSteelM);
     riser.position.set(x, riserY0 + riserLen / 2, riserZ); secondary.add(riser);
@@ -255,10 +268,10 @@ export function buildStove(cfg, cache = new Map()) {
   // вторинних отворів труби airflowPct'ом, тож заслінку ставимо в housing
   // ПЕРЕД трубою — вона реально там, де діє параметр, а не під бафлем без опори.
   const damperOpen = clamp(cfg.baffle.airflowPct / 100, 0.05, 1);
-  const damperSize = clamp(tubeR * 3.2, 3, 6);
-  const damperHousing = plate(damperSize, damperSize, 0.5, innerSteelM);
+  const damper = secondaryDamperLayout(cfg);
+  const damperHousing = plate(damper.housingCm, damper.housingCm, 0.5, innerSteelM);
   damperHousing.position.set(0, secTubeY, secTubeZ - tubeR * 2.4); secondary.add(damperHousing);
-  const secondaryDamper = plate(damperSize * 0.85, damperSize * 0.85, 0.3, innerSteelM);
+  const secondaryDamper = plate(damper.flapCm, damper.flapCm, damper.tCm, innerSteelM);
   secondaryDamper.rotation.x = -(Math.PI / 2) * (1 - damperOpen);
   secondaryDamper.position.set(0, secTubeY, secTubeZ - tubeR * 2.4);
   secondaryDamper.name = 'secondaryDamper'; secondary.add(secondaryDamper);
@@ -327,41 +340,61 @@ export function buildStove(cfg, cache = new Map()) {
   }
   tertiary.visible = Boolean(tert.enabled); airSystems.add(tertiary);
 
-  // ---- AIR-WASH: кожух над дверцятами + флоп-заслінка + щілина на всю ширину; бокова ручка ----
-  const airWash = new THREE.Group(); airWash.name = 'airWashChannel';
-  const slitW = Math.max(10, openingW * (cfg.airWash.slotWidthPct / 100));
-  const slitY = Math.min(h - steelT * 2 - 3, openingTop + 0.6);
-  const shroudH = clamp(cfg.airWash.gapCm * 4, 5, 12);
-  const shroudDepth = clamp(innerD * 0.12, 3, 7);
-  // кожух: верх + перед + боки (формує короб, відкритий знизу). Реалістична
-  // сталь (P6) — короб видно крізь скло дверцят, схемний колір лишається
-  // лише на зовнішній ручці нижче.
-  const shroudTop = plate(slitW + 3, steelT, shroudDepth, innerSteelM);
-  shroudTop.position.set(0, slitY + shroudH, d / 2 - shroudDepth / 2); airWash.add(shroudTop);
-  const shroudFront = plate(slitW + 3, shroudH, steelT, innerSteelM);
-  shroudFront.position.set(0, slitY + shroudH / 2, d / 2 - 0.3); airWash.add(shroudFront);
-  for (const s of [-1, 1]) {
-    const side = plate(steelT, shroudH, shroudDepth, innerSteelM);
-    side.position.set(s * (slitW + 3) / 2, slitY + shroudH / 2, d / 2 - shroudDepth / 2); airWash.add(side);
+  // ---- AIR-WASH: щілина в панелі над дверцятами + кожух + заслінка на осі крізь боковини + ручка праворуч ----
+  // Дверцята без скла: wash = null, групи air-wash немає взагалі.
+  const wash = airWashLayout(cfg, steelT);
+  if (wash) {
+    const airWash = new THREE.Group(); airWash.name = 'airWashChannel';
+    const { slitY, shroudH, depthCm: washDepth, wallTCm: washT, topWCm, backWCm, plateDepthCm, slotWCm, slotHCm, slotYCm, rodYCm, rodDCm, rodBackCm, rodLenCm, rodCenterXCm, handleXCm, flapWCm, flapHCm } = wash;
+    const washZ = d / 2 - steelT; // внутрішня грань передньої панелі: вона ж передня стінка короба
+    // кожух: верх + стінка з боку вогню + боки (короб, відкритий донизу). Реалістична
+    // сталь (P6) — короб видно крізь скло дверцят, схемний колір лишається
+    // лише на зовнішній ручці нижче.
+    const shroudTop = plate(topWCm, washT, plateDepthCm, innerSteelM);
+    shroudTop.position.set(0, slitY + shroudH, washZ - plateDepthCm / 2); airWash.add(shroudTop);
+    const shroudBack = plate(backWCm, shroudH, washT, innerSteelM);
+    shroudBack.position.set(0, slitY + shroudH / 2, washZ - washDepth - washT / 2); airWash.add(shroudBack);
+    for (const s of [-1, 1]) {
+      const side = plate(washT, shroudH, plateDepthCm, innerSteelM);
+      side.position.set(s * (topWCm - washT) / 2, slitY + shroudH / 2, washZ - plateDepthCm / 2); airWash.add(side);
+    }
+    // вхідна щілина в передній панелі над дверцятами
+    const slot = plate(slotWCm, slotHCm, steelT + 0.02, holeM);
+    slot.position.set(0, slotYCm, d / 2 - steelT / 2); slot.name = 'airWashSlot'; airWash.add(slot);
+    // світлий кант по краю щілини: на чорному корпусі її інакше не видно
+    for (const k of [-1, 1]) {
+      const edgeH = plate(slotWCm + 0.4, 0.2, 0.1, stainlessM);
+      edgeH.position.set(0, slotYCm + k * (slotHCm / 2 + 0.1), d / 2 + 0.05); airWash.add(edgeH);
+      const edgeV = plate(0.2, slotHCm, 0.1, stainlessM);
+      edgeV.position.set(k * (slotWCm / 2 + 0.1), slotYCm, d / 2 + 0.05); airWash.add(edgeV);
+    }
+    // вісь крізь боки кожуха й боковини печі; на ній приварена заслінка: звисає - щілина закрита, поворот відводить назад
+    const rodZ = washZ - rodBackCm;
+    const awRod = new THREE.Mesh(new THREE.CylinderGeometry(rodDCm / 2, rodDCm / 2, rodLenCm, 12), ductM);
+    awRod.rotation.z = Math.PI / 2;
+    awRod.position.set(rodCenterXCm, rodYCm, rodZ); awRod.name = 'airWashRod'; airWash.add(awRod);
+    // два упорні кільця зі стопорним гвинтом між торцями заслінки й боками короба: вісь не ковзає вбік
+    for (const s of [-1, 1]) {
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(wash.collarODCm / 2, wash.collarODCm / 2, wash.collarWCm, 16), stainlessM);
+      collar.rotation.z = Math.PI / 2;
+      collar.position.set(s * wash.collarXCm, rodYCm, rodZ); collar.name = 'airWashCollar'; airWash.add(collar);
+    }
+    const flapAngle = clamp(cfg.airWash.intakePct / 100, 0, 1) * (Math.PI / 2);
+    const flapPivot = new THREE.Group(); flapPivot.name = 'airWashFlapPivot';
+    flapPivot.position.set(0, rodYCm, rodZ); flapPivot.rotation.x = flapAngle; airWash.add(flapPivot);
+    const flap = plate(flapWCm, flapHCm, washT, innerSteelM);
+    flap.position.set(0, -flapHCm / 2, rodDCm / 2 + washT / 2);
+    flap.name = 'airWashFlap'; flapPivot.add(flap);
+    // ручка на правому кінці осі: важіль назад, тож його вага притискає заслінку до щілини
+    const leverPivot = new THREE.Group();
+    leverPivot.name = 'airWashLeverPivot';
+    leverPivot.position.set(handleXCm, rodYCm, rodZ); leverPivot.rotation.x = flapAngle; airWash.add(leverPivot);
+    const awLever = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.9, 5), airWashM);
+    awLever.position.set(0, 0, -2.5); awLever.name = 'airWashHandle'; leverPivot.add(awLever);
+    const awKnob = new THREE.Mesh(new THREE.SphereGeometry(clamp(h * 0.02, 0.7, 1.2), 12, 12), airWashM);
+    awKnob.position.set(0, 0, -5); leverPivot.add(awKnob);
+    airSystems.add(airWash);
   }
-  // флоп усередині кожуха (регулює подачу повітря в щілину)
-  const flapOpen = clamp(cfg.airWash.intakePct / 100, 0.08, 1);
-  const flap = plate(slitW, shroudH * 0.85, steelT * 0.5, innerSteelM);
-  flap.rotation.x = -(Math.PI / 2) * (1 - flapOpen);
-  flap.position.set(0, slitY + shroudH * 0.5, d / 2 - shroudDepth + 1.0);
-  flap.name = 'airWashFlap'; airWash.add(flap);
-  // щілина під кожухом (вихід повітря вниз по склу)
-  const slit = plate(slitW, Math.max(0.5, cfg.airWash.gapCm), 0.7, holeM);
-  slit.position.set(0, slitY, d / 2 + 0.05); airWash.add(slit);
-  // бокова ручка air-wash (права стінка біля переду) + тяга до флопа
-  const awRod = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 3.2, 10), ductM);
-  awRod.rotation.z = Math.PI / 2;
-  awRod.position.set(w / 2 + 1.2, slitY + shroudH / 2, d / 2 - 3); airWash.add(awRod);
-  const awLever = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.9, 0.7), airWashM);
-  awLever.position.set(w / 2 + 2.6, slitY + shroudH / 2 - 1.2, d / 2 - 3); awLever.name = 'airWashHandle'; airWash.add(awLever);
-  const awKnob = new THREE.Mesh(new THREE.SphereGeometry(clamp(h * 0.02, 0.7, 1.2), 12, 12), airWashM);
-  awKnob.position.set(w / 2 + 2.6, slitY + shroudH / 2 - 2.6, d / 2 - 3); airWash.add(awKnob);
-  airSystems.add(airWash);
   shell.add(airSystems);
 
   // Реальні конструктивні газові канали (частина корпусу, потрапляють у STL):
@@ -370,7 +403,7 @@ export function buildStove(cfg, cache = new Map()) {
   // за 2.5 мм від бічних стінок — невидимий дубль, який нічого не додавав
   // ні в 3D, ні у фізиці; синхронно прибрано з BOM (bom.js).
   const gasChannels = new THREE.Group(); gasChannels.name = 'gasChannels';
-  const hoodY = Math.min(h - steelT * 2, Math.max(baffleY + steelT * 6, h * 0.82));
+  const hoodY = smokeHoodY(cfg, steelT);
   const hoodDepth = Math.max(8, (d / 2 - steelT) - (chimZ + collarR) - 1.5);
   const smokeHood = plate(innerW, steelT, hoodDepth, innerSteelM);
   smokeHood.position.set(0, hoodY, d / 2 - hoodDepth / 2 - steelT);
@@ -412,8 +445,10 @@ export function buildStove(cfg, cache = new Map()) {
   addFlow(V(-tubeLen * 0.4, secTubeY + tubeR, secTubeZ), V(1, 0, 0), tubeLen * 0.8, 0x22c55e);
   addFlow(V(0, secTubeY - tubeR, secTubeZ), V(0, -1, 0), Math.max(4, (secTubeY - primaryY) * 0.3), 0xf97316);
   // AIR-WASH (блакитний): щілина → вниз по склу → під дрова
-  addFlow(V(0, slitY - 2, d / 2 + 3), V(0, -1, 0), Math.max(10, doorHc * 0.7), 0x38bdf8);
-  addFlow(V(0, primaryY + 2, d / 2 + 1), V(0, 0, -1), Math.max(8, d * 0.3), 0x38bdf8);
+  if (wash) {
+    addFlow(V(0, wash.slitY - 2, d / 2 + 3), V(0, -1, 0), Math.max(10, doorHc * 0.7), 0x38bdf8);
+    addFlow(V(0, primaryY + 2, d / 2 + 1), V(0, 0, -1), Math.max(8, d * 0.3), 0x38bdf8);
+  }
   // ГАРЯЧІ ГАЗИ: вгору над бафлем → назад → в димохід
   addFlow(V(0, baffleY - 8, 0), V(0, 1, 0), Math.max(8, baffleY - 8), 0xef4444);
   addFlow(V(0, baffleY + 4, d / 2 - baffleGap * 0.4), V(0, 0, -1), Math.max(10, d * 0.42), 0xef7d32);
@@ -428,7 +463,7 @@ export function buildStove(cfg, cache = new Map()) {
   // Шляхи для анімації повітря (аеродинаміка). Кожен — полілінія точок.
   const flowPaths = [
     { color: 0x4f8cff, pts: [V(0, primaryY, d / 2 + 5), V(0, primaryY, d * 0.1), V(0, (primaryY + baffleY) / 2, d * 0.05)] },
-    { color: 0x38bdf8, pts: [V(0, slitY + 2, d / 2 - 1), V(0, slitY, d / 2 + 0.5), V(0, primaryY + 2, d / 2 + 1), V(0, primaryY + 3, d * 0.15)] },
+    ...(wash ? [{ color: 0x38bdf8, pts: [V(0, wash.slitY + 2, d / 2 - 1), V(0, wash.slitY, d / 2 + 0.5), V(0, primaryY + 2, d / 2 + 1), V(0, primaryY + 3, d * 0.15)] }] : []),
     // Шлях secondary починається на фасаді внизу — там, де повзун, — і лише
     // потім іде каналом назад до стояків. Без каналу починається на стояку.
     { color: 0x22c55e, pts: [...(intake.buildable ? [V(0, intakeY, d / 2 + 5), V(-intake.riserX, intakeY, riserZ)] : []), V(-riserX, riserY0 + 1, riserZ), V(-riserX, secTubeY - 1, riserZ), V(0, secTubeY, secTubeZ), V(0, secTubeY - 3, secTubeZ)] },
@@ -538,7 +573,7 @@ export function buildStove(cfg, cache = new Map()) {
   let heatShield = null;
   if (cfg.visibility && cfg.visibility.shields) {
     heatShield = new THREE.Group(); heatShield.name = 'heatShield';
-    const shieldOff = 3.2;
+    const shieldOff = HEAT_SHIELD_OFFSET_CM;
     const shieldH = Math.min(h - 4, h * 0.78);
     const shieldY = 2 + shieldH / 2;
     // Задній екран обрізаємо під комір: без цього він перетинав патрубок у
@@ -563,7 +598,7 @@ export function buildStove(cfg, cache = new Map()) {
     shell.add(heatShield);
   }
 
-  // дверцята: рама з 4 планок + скло + ручка, pivot зліва
+  // дверцята: рама з 4 планок + скло (без скла - суцільна сталева панель) + ручка, pivot зліва
   const frameT = cfg.door.frameThicknessCm;
   const hingeSign = cfg.door.hingeSide === 'right' ? 1 : -1;
   const doorPivot = new THREE.Group(); doorPivot.name = 'doorPivot';
@@ -572,8 +607,10 @@ export function buildStove(cfg, cache = new Map()) {
   const fh = (bw, bh, x, y) => { const m = plate(bw, bh, frameT, darkM); m.position.set(x, y, 0); leaf.add(m); };
   fh(doorWc, frameT, 0, doorHc / 2 - frameT / 2); fh(doorWc, frameT, 0, -doorHc / 2 + frameT / 2);
   fh(frameT, doorHc - frameT * 2, -doorWc / 2 + frameT / 2, 0); fh(frameT, doorHc - frameT * 2, doorWc / 2 - frameT / 2, 0);
-  const glass = new THREE.Mesh(new THREE.BoxGeometry(Math.max(1, doorWc - cfg.door.glassInsetCm * 2), Math.max(1, doorHc - cfg.door.glassInsetCm * 2), 0.7), glassM);
-  glass.position.z = frameT / 2 + 0.3; leaf.add(glass);
+  const pane = doorGlassSize(cfg, steelT);
+  const withGlass = hasDoorGlass(cfg);
+  const glass = new THREE.Mesh(new THREE.BoxGeometry(pane.wCm, pane.hCm, withGlass ? 0.7 : steelT), withGlass ? glassM : steel);
+  glass.position.z = frameT / 2 + 0.3; glass.name = withGlass ? 'doorGlass' : 'doorPanel'; leaf.add(glass);
   const handleMat = handleM;
   // Пружинна ручка-спіраль: вал + витки + наконечник.
   const springHandle = new THREE.Group(); springHandle.name = 'springHandle';

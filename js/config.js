@@ -225,7 +225,8 @@ export const defaultConfig = {
   // widthCm/heightCm лише коли фасад замалий, і завжди рахує від preferred,
   // а не від уже обрізаного значення — інакше зменшена й потім знову
   // збільшена піч лишалась із крихітними дверцятами назавжди.
-  door: { widthCm: 42, heightCm: 38, preferredWidthCm: 42, preferredHeightCm: 38, frameThicknessCm: 3, glassInsetCm: 2, openAngleDeg: 70, hingeSide: 'left', isOpen: false },
+  // glass: false - дверцята без скла (суцільна сталева панель), тоді air-wash не робиться взагалі (hasDoorGlass).
+  door: { widthCm: 42, heightCm: 38, preferredWidthCm: 42, preferredHeightCm: 38, frameThicknessCm: 3, glassInsetCm: 2, glass: true, openAngleDeg: 70, hingeSide: 'left', isOpen: false },
   camera: { fov: 50, distance: 270, targetY: 60 },
   calibration: { enabled: false, damping: 0.75, globalScale: 1, modeScale: {}, samples: 0, updated: null, excludeStartUp: true, modelVersion: null },
   room: { purpose: 'room', inputMode: 'volume', volumeM3: 60, areaM2: 30, ceilingM: 2.7 },
@@ -419,6 +420,8 @@ export function normalizeConfig(cfg) {
   cfg.door.preferredHeightCm = clamp(+cfg.door.preferredHeightCm || cfg.door.heightCm, 20, 70);
   cfg.door.frameThicknessCm = clamp(+cfg.door.frameThicknessCm || 3, 1, 6);
   cfg.door.glassInsetCm = clamp(+cfg.door.glassInsetCm || 2, 0.5, 6);
+  // Скло типово є; вимикає лише явне false - пошкоджений конфіг не має мовчки прибрати скло й air-wash.
+  cfg.door.glass = cfg.door.glass !== false;
   cfg.door.openAngleDeg = clamp(+cfg.door.openAngleDeg || 70, 30, 120);
   cfg.door.hingeSide = cfg.door.hingeSide === 'right' ? 'right' : 'left';
   cfg.door.isOpen = Boolean(cfg.door.isOpen);
@@ -488,6 +491,17 @@ export function doorOpening(cfg, steelCm) {
   const openingTop = Math.min(h - steelCm, openingBottom + openingH);
   const sideW = Math.max(steelCm, (w - openingW) / 2);
   return { doorW, doorH, openingW, openingH, openingBottom, openingTop, sideW };
+}
+
+// Чи є в дверцятах скло. Без скла air-wash не потрібен і не робиться: ні щілини, ні короба, заслінки, осі, кілець,
+// ручки й отворів (BOM, 3D, DXF, шви), а у фізиці його площа дорівнює нулю.
+export const hasDoorGlass = (cfg) => cfg?.door?.glass !== false;
+
+// Розмір скла дверцят (без скла - суцільної панелі на його місці), см. Єдине джерело для BOM, 3D і ширини щілини air-wash.
+export function doorGlassSize(cfg, steelCm) {
+  const { doorW, doorH } = doorOpening(cfg, steelCm);
+  const inset = +cfg.door.glassInsetCm;
+  return { wCm: Math.max(1, doorW - inset * 2), hCm: Math.max(1, doorH - inset * 2) };
 }
 
 // Кутник опори бафля — рівнобокий профіль, а НЕ смужка завтовшки з лист.
@@ -653,14 +667,157 @@ export function cleanoutPortLayout(cfg, steelCm) {
 // від низу панелі, розміри овала, зсув від осі, а також розмір ковзної заслінки
 // над ними (gateWCm x gateHCm). Єдине джерело для 3D, BOM і DXF: рядок BOM
 // «Primary — 2 овальні отвори + заслінка» має розмір саме цієї заслінки.
-// Товщина заслінки тут не задається (3D малює її 0.7 від листа, BOM лишає лист).
+//
+// Заслінка - ОДНА пластина на обидва овали, 3 мм, рухається ВГОРУ. Вужча пластина з горизонтальним ходом не могла
+// закрити два отвори разом (щонайменше половина припливу завжди лишалась відкритою). Відкривання вгору обрано
+// навмисно: якщо фіксатор ослабне, вага опускає пластину на НИЖНІЙ УПОР (положення «закрито»), а не розганяє піч.
+// Без упора пластина випала б із напрямних і відкрила отвори, тому упор - обовʼязкова деталь.
+export const PRIMARY_GATE_OVERLAP_CM = 0.6; // нахлест пластини на край отвору з кожного боку
+export const AIR_PLATE_T_CM = 0.3;          // товщина повітряних заслінок і кожуха air-wash
+export const PRIMARY_GUIDE_TAIL_CM = 0.5;   // виступ напрямних нижче закритої пластини
+export const PRIMARY_STOP_H_CM = 1.0;       // нижній упор: висота смуги
+export const PRIMARY_STOP_T_CM = 0.4;       // нижній упор: товщина (як прокладка напрямних)
+export const AIR_WASH_BOX_H_CM = 5.6;       // висота короба air-wash: конструктивна, від режиму горіння не залежить
+export const AIR_WASH_SLOT_H_CM = 2.0;      // висота вхідної щілини над дверцятами (рішення власника: 2 см досить навіть для великого скла)
+export const AIR_WASH_SLOT_SIDE_CM = 1.0;   // щілина ширша за скло на стільки з кожного боку
+export const AIR_WASH_BOX_SIDE_CM = 1.5;    // короб (по зовнішніх гранях боків) ширший за щілину на стільки з кожного боку
+export const AIR_WASH_WALL_GAP_CM = 0.2;    // найменший зазор між боком короба й боковиною печі
+export const AIR_WASH_FLAP_GAP_CM = 0.2;    // найменший зазор між відхиленою на 90 градусів заслінкою та стінкою короба з боку вогню
+export const AIR_WASH_COLLAR_W_CM = 0.6;    // упорне кільце на осі (покупне, зі стопорним гвинтом): ширина
+export const AIR_WASH_COLLAR_OD_CM = 1.2;   // зовнішній діаметр; отвір = AIR_WASH_ROD_D_CM
+export const AIR_WASH_COLLAR_PLAY_CM = 0.05; // осьовий люфт між кільцем і боком короба (з кожного боку)
+export const AIR_WASH_ROD_D_CM = 0.8;       // вісь заслінки air-wash (пруток)
+export const AIR_WASH_ROD_BACK_CM = 0.7;    // вісь за внутрішньою гранню передньої панелі
+export const HEAT_SHIELD_OFFSET_CM = 3.2;   // тепловий екран: відстань від стінки печі до середини листа
+
 export function primaryOvalLayout(cfg, steelCm) {
   const { openingW, openingBottom } = doorOpening(cfg, steelCm);
   const yCm = clamp(openingBottom * 0.45, steelCm * 3, 20);
   const ovalWCm = clamp(openingW * 0.26, 4, 12);
   const ovalHCm = clamp(yCm * 0.5, 1.6, 3.0);
   const xCm = openingW * 0.2;
-  return { yCm, ovalWCm, ovalHCm, xCm, openingW, openingBottom, gateWCm: xCm + ovalWCm * 0.7, gateHCm: ovalHCm * 2.6 };
+  const overlapCm = PRIMARY_GATE_OVERLAP_CM;
+  return {
+    yCm, ovalWCm, ovalHCm, xCm, openingW, openingBottom, overlapCm,
+    gateWCm: 2 * xCm + ovalWCm + 2 * overlapCm, gateHCm: ovalHCm + 2 * overlapCm, gateTCm: AIR_PLATE_T_CM,
+    travelCm: ovalHCm + overlapCm,
+    // Нижній упор під закритою пластиною, між прокладками напрямних.
+    stopWCm: 2 * xCm + ovalWCm + 2 * overlapCm + 0.2, stopHCm: PRIMARY_STOP_H_CM, stopTCm: PRIMARY_STOP_T_CM,
+    stopYCm: yCm - (ovalHCm + 2 * overlapCm) / 2 - PRIMARY_STOP_H_CM / 2,
+    // Напрямні: від 5 мм нижче закритої пластини до верхнього краю відкритої (вище не виступають: там рама дверцят).
+    guideHCm: (ovalHCm + 2 * overlapCm) + (ovalHCm + overlapCm) + PRIMARY_GUIDE_TAIL_CM,
+    guideYCm: yCm + (ovalHCm + overlapCm - PRIMARY_GUIDE_TAIL_CM) / 2,
+  };
+}
+
+// Підйом заслінки над положенням «закрито»: 0 % - лежить на отворах із нахлестом; інакше нахлест вибрано і
+// відкрита ВИСОТА отвору дорівнює openPct від його висоти (площа еліпса при цьому близька до того самого відсотка).
+export function primaryGateLiftCm(layout, openPct) {
+  const pct = clamp(safeNum(openPct, 0), 0, 100);
+  return pct > 0 ? layout.overlapCm + layout.ovalHCm * (pct / 100) : 0;
+}
+
+// Заслінка вторинного повітря перед трубою: розмір деталі той самий у 3D і в BOM.
+export function secondaryDamperLayout(cfg) {
+  const chW = safeNum(cfg?.secondaryAir?.channelWidthCm, 5);
+  const tubeR = clamp(chW * 0.14, 0.8, 1.5);
+  const housingCm = clamp(tubeR * 3.2, 3, 6);
+  return { tubeR, housingCm, flapCm: housingCm * 0.85, tCm: AIR_PLATE_T_CM };
+}
+
+// Задні підігрівальні стояки: довжина короба та сама у 3D і в BOM. Стояк не може бути вищим за поперечну трубу
+// під бафлем, тому preheatLengthCm тут лише верхня межа.
+export function secondaryRiserLayout(cfg) {
+  const w = +cfg.dimensions.widthCm, d = +cfg.dimensions.depthCm, h = +cfg.dimensions.heightCm;
+  const steelT = Math.min(cfg.materials.steelThicknessMm / 10, w / 6, d / 6, h / 8);
+  const baffleY = Math.max(steelT * 4, Math.min(h - steelT * 2, cfg.baffle.heightCm));
+  const secTubeY = Math.max(18, baffleY - clamp(baffleY * 0.12, 3, 6));
+  const riserH = Math.max(10, Math.min(cfg.secondaryAir.preheatLengthCm, secTubeY - 8));
+  // З нижнім входом стояк стоїть на днищі (над отвором, крізь який його годує канал), без нього - висить на 8 см.
+  const y0 = bottomIntakeGeometry(cfg).buildable ? steelT : 8;
+  return { secTubeY, riserH, y0, lenCm: 8 + riserH - y0 };
+}
+
+// Висота димової полиці - одна формула для 3D, BOM і перевірки, що короб air-wash під нею вміщується.
+export function smokeHoodY(cfg, steelCm) {
+  const h = +cfg.dimensions.heightCm;
+  const baffleY = Math.max(steelCm * 4, Math.min(h - steelCm * 2, cfg.baffle.heightCm));
+  return Math.min(h - steelCm * 2, Math.max(baffleY + steelCm * 6, h * 0.82));
+}
+
+// Air-wash: довга щілина в передній панелі над дверцятами -> короб за панеллю (верх, стінка з боку вогню, два боки;
+// передньою стінкою служить сама панель), відкритий донизу, звідки повітря йде вздовж скла. За щілиною - заслінка,
+// приварена верхнім краєм до осі: вісь проходить крізь боки короба й обидві боковини печі, ручка праворуч.
+// Закрита заслінка звисає й перекриває щілину; поворот осі відводить її назад. Між торцями заслінки й боками короба на
+// осі стоять два упорні кільця. Щілина ширша за скло (AIR_WASH_SLOT_SIDE_CM з боку), а коли короб не вміщується між
+// боковинами, щілину обрізано. airWash.slotWidthPct на деталі НЕ впливає (лишився тільки в розрахунку фізики).
+// Висота короба й щілини конструктивні, від режиму горіння деталі не міняються. Дверцята без скла: null.
+export function airWashLayout(cfg, steelCm) {
+  if (!hasDoorGlass(cfg)) return null;
+  const w = +cfg.dimensions.widthCm, h = +cfg.dimensions.heightCm, d = +cfg.dimensions.depthCm;
+  const { openingTop } = doorOpening(cfg, steelCm);
+  const slitY = Math.min(h - steelCm * 2 - 3, openingTop + 0.6); // низ короба
+  // Щілина мусить бути вище дверцят (вони перекривають отвір на DOOR_OVERLAP_CM) із запасом 8 мм.
+  const fitW = w - steelCm * 2 - AIR_WASH_WALL_GAP_CM * 2 - AIR_WASH_BOX_SIDE_CM * 2; // найширша щілина, з якою короб входить у топку
+  const slotWCm = Math.min(doorGlassSize(cfg, steelCm).wCm + AIR_WASH_SLOT_SIDE_CM * 2, fitW);
+  const slotHCm = AIR_WASH_SLOT_H_CM;
+  const slotBottomY = openingTop + DOOR_OVERLAP_CM + 0.8;
+  const slotYCm = slotBottomY + slotHCm / 2;
+  const rodDCm = AIR_WASH_ROD_D_CM, rodBackCm = AIR_WASH_ROD_BACK_CM;
+  const rodYCm = slotBottomY + slotHCm + 0.5;
+  // Над віссю лишається 3,5 мм: перемичка над отвором у боці кожуха мусить бути щонайменше 2 мм, інакше DXF отвір пропускає.
+  const needH = rodYCm + rodDCm / 2 + 0.35 - slitY;
+  const room = smokeHoodY(cfg, steelCm) - steelCm / 2 - 0.2 - slitY; // до нижньої грані полиці
+  const shroudH = clamp(room, needH, Math.max(needH, AIR_WASH_BOX_H_CM));
+  const flapHCm = rodYCm - (slotBottomY - 0.4);              // перекриває щілину на 4 мм знизу
+  // Відхилена на 90 градусів заслінка лежить горизонтально й сягає rodBackCm + flapHCm від панелі: глибина короба
+  // не менша за це плюс зазор на всіх габаритах. shroudH >= needH більший за цю величину, тож min() її не зменшує.
+  const depthCm = Math.min(Math.max(clamp(Math.max(10, d - steelCm * 2) * 0.12, 3, 7), rodBackCm + flapHCm + AIR_WASH_FLAP_GAP_CM), shroudH);
+  const wallTCm = AIR_PLATE_T_CM;
+  const topWCm = slotWCm + AIR_WASH_BOX_SIDE_CM * 2;
+  const handleXCm = w / 2 + (cfg.visibility?.shields ? HEAT_SHIELD_OFFSET_CM + 1.8 : 1.6);
+  return {
+    slitY, shroudH, depthCm, wallTCm,
+    topWCm,                       // верх (накриває боки)
+    backWCm: topWCm - 2 * wallTCm, // стінка з боку вогню стоїть між боками
+    plateDepthCm: depthCm + wallTCm, // верх і боки накривають торець стінки
+    slotWCm, slotHCm, slotYCm, slotBottomY,
+    rodYCm, rodDCm, rodBackCm, holeRCm: rodDCm / 2 + 0.1,
+    // Ручка на правому кінці осі. З тепловими екранами вісь подовжено, щоб ручка стояла ЗОВНІ правого екрана:
+    // інакше вона затиснута між боковиною й екраном. Лівий кінець виступає на 2 см.
+    handleXCm, rodLenCm: w / 2 + 2 + handleXCm + 0.4, rodCenterXCm: (handleXCm + 0.4 - (w / 2 + 2)) / 2,
+    flapWCm: slotWCm + 1, flapHCm,                             // перекриває щілину на 5 мм з боків і 4 мм знизу
+    // Упорні кільця: біля внутрішньої грані боків короба (люфт AIR_WASH_COLLAR_PLAY_CM), x - центр правого кільця.
+    collarXCm: topWCm / 2 - wallTCm - AIR_WASH_COLLAR_PLAY_CM - AIR_WASH_COLLAR_W_CM / 2,
+    collarWCm: AIR_WASH_COLLAR_W_CM, collarODCm: AIR_WASH_COLLAR_OD_CM, collarPlayCm: AIR_WASH_COLLAR_PLAY_CM,
+    underShelf: room >= needH,    // false - над дверцятами замало місця: короб заходить у димову полицю
+    aboveDoorOk: h - slotBottomY - slotHCm >= 1,
+    // false - з низькими дверцятами короб опускається на бафль або плиту над ним.
+    clearOfBaffle: !boxHitsBaffle(cfg, steelCm, slitY, slitY + shroudH + wallTCm / 2, d / 2 - steelCm - depthCm - wallTCm),
+  };
+}
+
+// Чи перетинає короб air-wash (від yBottom до yTop, від zBack до передньої панелі) бафль або вогнетривку плиту над ним.
+// Переріз збоку: короб - прямокутник, бафль і плита - нахилені смуги тих самих розмірів і положень, що в stove-builder.js.
+// Дотик (перетин до 0,2 мм) колізією не вважається.
+function boxHitsBaffle(cfg, steelCm, yBottom, yTop, zBack) {
+  const h = +cfg.dimensions.heightCm, d = +cfg.dimensions.depthCm;
+  const innerD = Math.max(10, d - steelCm * 2);
+  const gap = Math.min(+cfg.baffle.frontGapCm, innerD * 0.45);
+  const halfL = Math.max(8, innerD - gap) / 2;
+  const baffleY = Math.max(steelCm * 4, Math.min(h - steelCm * 2, cfg.baffle.heightCm));
+  const refr = cfg.thermal?.baffleRefractoryThicknessCm;
+  const refrT = clamp(refr == null ? 3 : +refr, 0, 8);
+  const a = (+cfg.baffle.angleDeg || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+  const box = [[yBottom, zBack], [yBottom, d / 2 - steelCm], [yTop, zBack], [yTop, d / 2 - steelCm]];
+  const axes = [[1, 0], [0, 1], [c, s], [-s, c]];
+  const span = (pts, [ay, az]) => { const p = pts.map(([y, z]) => y * ay + z * az); return [Math.min(...p), Math.max(...p)]; };
+  const strips = [[baffleY, steelCm]];
+  if (refrT > 0) strips.push([baffleY + steelCm / 2 + refrT / 2, refrT]);
+  return strips.some(([cy, t]) => {
+    const strip = [[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([i, j]) => [cy + i * (t / 2) * c - j * halfL * s, -gap / 2 + i * (t / 2) * s + j * halfL * c]);
+    return axes.every((axis) => { const [a0, a1] = span(box, axis), [b0, b1] = span(strip, axis); return Math.min(a1, b1) - Math.max(a0, b0) > 0.02; });
+  });
 }
 
 // Єдине джерело геометрії нижнього входу для 3D, BOM, фізики й валідатора.
@@ -834,9 +991,13 @@ export function validateConfig(cfg) {
   if (cfg.secondaryAir.channelWidthCm * 2 + 6 > innerW) {
     warnings.push({ code: 'SECONDARY_CHANNEL_WIDE', values: { width: cfg.secondaryAir.channelWidthCm, innerW: +innerW.toFixed(1) } });
   }
-  if (cfg.airWash.channelWidthCm * 2 + cfg.door.widthCm > Math.max(innerW, 10) + 4) {
+  if (hasDoorGlass(cfg) && cfg.airWash.channelWidthCm * 2 + cfg.door.widthCm > Math.max(innerW, 10) + 4) {
     warnings.push({ code: 'AIRWASH_CHANNEL_WIDE', values: { width: cfg.airWash.channelWidthCm, door: cfg.door.widthCm } });
   }
+  // Короб air-wash фізично не вміщується: піч із такими дверцятами в залізі не скласти. Дверцята без скла: короба немає.
+  const wash = airWashLayout(cfg, steelCm);
+  if (wash && !wash.underShelf) warnings.push({ code: 'AIRWASH_HITS_SHELF', values: { door: cfg.door.heightCm } });
+  if (wash && !wash.clearOfBaffle) warnings.push({ code: 'AIRWASH_HITS_BAFFLE', values: { door: cfg.door.heightCm } });
   const hoodDepth = (cfg.dimensions.depthCm / 2 - steelCm) - (cfg.chimney.diameterCm / 2 * 1.08) - 1.5 - (-cfg.dimensions.depthCm * 0.2);
   if (hoodDepth < 5) warnings.push({ code: 'GAS_HOOD_TIGHT', values: { depth: +hoodDepth.toFixed(1) } });
 

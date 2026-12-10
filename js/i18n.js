@@ -52,6 +52,8 @@ export const STR = {
     bottomIntake: 'Нижній вхід secondary (повзун спереду)',
     intakeAreaLbl: 'Нижній вхід: відкрито / повна', intakePathLbl: 'Secondary: шлях (послідовно)',
     intakeNote: `Повзун нижнього входу = слайдер «Secondary повітря». Відсоток повзуна — це ПОЛОЖЕННЯ, а не частка витрати: щілина й отвори стоять послідовно (опір ∝ 1/A²). λ рахується з ВІДНОСНОЇ відкритості входів (частка площі від повністю відкритої цієї ж печі), а не з абсолютного балансу повітря. Частки відкритої площі primary / secondary / air-wash: для WS-6 у medium ≈ 13 / 8 / 79 %, на інших печах і режимах вони інші (по серії 8–16 / 2–36 / 55–86 %). Φ (λ) рухає в основному air-wash, а secondary майже не рухає λ. Потужність (швидкість горіння) задає повітря до ложа палива: головний важіль — primary (10→95 % ≈ ×3.7 на WS-6 у medium), air-wash діє помірно (≈ ×1.3), secondary на потужність майже не впливає; тож «Авто в зону» крутить переважно air-wash і тримає швидкість горіння — крім режиму «на ніч»: він задуманий багатим (Φ ≈ 0.6), і щоб потрапити в зону 0.4–0.5, його потужність зростає приблизно в 1.5–1.7 раза (оцінка моделі з підібраними вагами, не вимір). Механічний упор на печі — ${INTAKE_MIN_STOP_PCT} %.`,
+    intakeNoteNoWash: `Повзун нижнього входу = слайдер «Secondary повітря». Відсоток повзуна — це ПОЛОЖЕННЯ, а не частка витрати: щілина й отвори стоять послідовно (опір ∝ 1/A²). λ рахується з ВІДНОСНОЇ відкритості входів (частка площі від повністю відкритої цієї ж печі), а не з абсолютного балансу повітря. Дверцята без скла: air-wash немає, тож Φ у моделі задають primary й secondary (і tertiary, якщо ввімкнено), а потужність — primary. Режими й готові моделі підбиралися для печей зі склом, тому без скла числа моделі — ще грубіша оцінка. Механічний упор на печі — ${INTAKE_MIN_STOP_PCT} %.`,
+    doorGlass: 'Скло у дверцятах', doorGlassHint: 'Без скла air-wash не потрібен і не робиться: замість скла — суцільна сталева панель.',
     doorW: 'Ширина дверцят', doorH: 'Висота дверцят',
      secPhys: 'Розрахунок (модельна оцінка)', kEff: 'Корисний ККД (розрахунок)', kKw: 'Потужність', kBurn: 'Горіння', kDraft: 'Тяга / топка',
     // Підказка «розрахункове значення, у реальності коливається (…)»: одна на екран, друк і порівняння (джерело — CALC_PHRASE).
@@ -137,11 +139,13 @@ export const STR = {
      // Φ = 1/λ: високе Φ — БАГАТА суміш, тобто повітря МАЛО (rich).
      // Низьке Φ — бідна суміш, повітря забагато (lean). Тексти були переставлені.
      phiRich: `↑ Φ > ${PHI_RICH_WARN} — мало повітря (ризик CO та диму). Збільш air-wash (потужність зміниться помірно); primary підніме й потужність.`,
+    phiRichNoWash: `↑ Φ > ${PHI_RICH_WARN} — мало повітря (ризик CO та диму). Збільш secondary або primary (primary підніме й потужність).`,
      phiRichSoft: `Φ трохи вище цільової зони (${PHI_BAND_MIN}–${PHI_BAND_MAX}), але нижче порога попередження ${PHI_RICH_WARN}: з боку Φ попереджень немає.`,
      phiModeRich: `Φ > ${PHI_RICH_WARN}: режим «на ніч» навмисно багатий (повільне горіння) — це очікувано, попередження немає.`,
      phiLeanSoft: `Φ трохи нижче цільової зони (${PHI_BAND_MIN}–${PHI_BAND_MAX}), але вище порога ${PHI_LEAN_INFO}: з боку Φ попереджень немає.`,
      phiModeOpen: `Φ < ${PHI_LEAN_INFO}: розпал навмисно відкриває всі входи навстіж — це очікувано, попередження немає.`,
      phiLean: `↓ Φ < ${PHI_LEAN_INFO} — забагато повітря (димлення малоймовірне, але зона охолоджується). Зменш air-wash (потужність зміниться помірно); primary знизить і потужність.`,
+    phiLeanNoWash: `↓ Φ < ${PHI_LEAN_INFO} — забагато повітря (димлення малоймовірне, але зона охолоджується). Зменш secondary або primary (primary знизить і потужність).`,
     // Температури блоку Expert: роль + місце в тракті + джерело («модельна оцінка»). Реєстр: js/temperatures.js (MODEL_TEMPS).
     // Перші два — T ПОВІТРЯ після підігріву в каналі (абсолютна, а не приріст); решта — T ГАЗУ в різних точках його шляху.
     secondaryArea: 'Площа secondary', secondaryVelocity: 'Швидкість secondary', secondaryPreheat: 'T повітря secondary після підігріву — модельна оцінка',
@@ -182,6 +186,8 @@ export const STR = {
     bottomIntake: 'Bottom secondary intake (front slider)',
     intakeAreaLbl: 'Bottom intake: open / full', intakePathLbl: 'Secondary: path (in series)',
     intakeNote: `The bottom-intake slider is the "Secondary air" slider. Its percentage is a POSITION, not a share of the flow: slot and holes sit in series (resistance ∝ 1/A²). λ is computed from the RELATIVE opening of the inlets (their area as a share of the same stove with everything fully open), not from an absolute air balance. Shares of the open area, primary / secondary / air-wash: ≈ 13 / 8 / 79 % for WS-6 in medium; other stoves and modes differ (8–16 / 2–36 / 55–86 % across the series). Φ (λ) is moved mainly by air-wash, and the secondary slider barely moves λ. Power (burn rate) is set by the air reaching the fuel bed: primary is the main lever (10→95 % ≈ ×3.7 on WS-6 in medium), air-wash acts moderately (≈ ×1.3), the secondary slider hardly changes power; so "Auto into band" turns mostly air-wash and holds the burn rate — except in the overnight mode: it is designed rich (Φ ≈ 0.6), and to reach the ${PHI_BAND_MIN}–${PHI_BAND_MAX} band its power rises by roughly 1.5–1.7× (a model estimate with fitted weights, not a measurement). Fit a ${INTAKE_MIN_STOP_PCT} % mechanical stop on the stove.`,
+    intakeNoteNoWash: `The bottom-intake slider is the "Secondary air" slider. Its percentage is a POSITION, not a share of the flow: slot and holes sit in series (resistance ∝ 1/A²). λ is computed from the RELATIVE opening of the inlets (their area as a share of the same stove with everything fully open), not from an absolute air balance. Door without glass: there is no air-wash, so in the model Φ is set by primary and secondary (and tertiary, if enabled), and power by primary. The modes and ready-made models were fitted to stoves with glass, so without glass the model numbers are an even rougher estimate. Fit a ${INTAKE_MIN_STOP_PCT} % mechanical stop on the stove.`,
+    doorGlass: 'Glass in the door', doorGlassHint: 'Without glass no air-wash is needed or built: a solid steel panel takes the place of the glass.',
     doorW: 'Door width', doorH: 'Door height',
      secPhys: 'Calculation (model estimate)', kEff: 'Useful efficiency (calculated)', kKw: 'Output', kBurn: 'Burn time', kDraft: 'Draft / firebox',
     calcNote: calcSentence('en'),
@@ -263,11 +269,13 @@ export const STR = {
      phiAuto: `Auto into band (Φ≈${PHI_TARGET})`,
      phiInBand: `✓ Φ in target band ${PHI_BAND_MIN}–${PHI_BAND_MAX}`,
      phiRich: `↑ Φ > ${PHI_RICH_WARN} — too little air (CO and smoke risk). Increase air-wash (power changes only moderately); primary raises the power too.`,
+    phiRichNoWash: `↑ Φ > ${PHI_RICH_WARN} — too little air (CO and smoke risk). Increase secondary or primary (primary raises the power too).`,
      phiRichSoft: `Φ is slightly above the target band (${PHI_BAND_MIN}–${PHI_BAND_MAX}) but below the ${PHI_RICH_WARN} warning threshold: no Φ warnings.`,
      phiModeRich: `Φ > ${PHI_RICH_WARN}: the overnight mode is deliberately rich (slow burn) — expected, no warning.`,
      phiLeanSoft: `Φ is slightly below the target band (${PHI_BAND_MIN}–${PHI_BAND_MAX}) but above the ${PHI_LEAN_INFO} threshold: no Φ warnings.`,
      phiModeOpen: `Φ < ${PHI_LEAN_INFO}: start-up deliberately opens every inlet wide — expected, no warning.`,
      phiLean: `↓ Φ < ${PHI_LEAN_INFO} — too much air (low CO risk, but combustion zone cools). Reduce air-wash (power changes only moderately); primary lowers the power too.`,
+    phiLeanNoWash: `↓ Φ < ${PHI_LEAN_INFO} — too much air (low CO risk, but combustion zone cools). Reduce secondary or primary (primary lowers the power too).`,
     // Expert temperatures: role + place in the gas path + source ("model estimate"). Registry: js/temperatures.js (MODEL_TEMPS).
     secondaryArea: 'Secondary area', secondaryVelocity: 'Secondary velocity', secondaryPreheat: 'Secondary air temp. after preheat — model estimate',
      airwashArea: 'Air-wash area', airwashVelocity: 'Air-wash velocity', airwashPreheat: 'Air-wash air temp. after preheat — model estimate',
@@ -461,6 +469,8 @@ export const VALIDATION_TXT = {
     BAFFLE_REFRACTORY_HIGH: (v) => `Бафль ${v.height} см + refractory ${v.refractory} см не влазять під кришку.`,
     SECONDARY_CHANNEL_WIDE: (v) => `Secondary канал ${v.width} см заширокий для топки ${v.innerW} см.`,
     AIRWASH_CHANNEL_WIDE: (v) => `Air-wash канал ${v.width} см + дверцята ${v.door} см не влазять у фасад.`,
+    AIRWASH_HITS_SHELF: (v) => `Дверцята ${v.door} см: над ними замало місця, короб і вісь air-wash не вміщуються під димовою полицею. Air-wash так не зробити: спробуйте нижчі дверцята.`,
+    AIRWASH_HITS_BAFFLE: (v) => `Дверцята ${v.door} см: короб air-wash заходить у бафль або плиту над ним. Air-wash так не зробити: спробуйте вищі дверцята.`,
     GAS_HOOD_TIGHT: (v) => `Димова полиця завузька (${v.depth} см) — гази не встигають пройти канал.`,
     REAR_OUTLET_NO_ROOM: (v) => `Задній вихід не вміщується: корпус ${v.height} см замалий між бафлем і кришкою (треба ≥${v.need} см). Лишіть верхній вихід.`,
     CONNECTOR_LONG: (v) => `Горизонтальний патрубок ${v.length} см довший за практичну рекомендацію ~${CONNECTOR_MAX_CM} см: гірша тяга, більше сажі. Відступи до горючого — за чинними пожежними та будівельними нормами.`,
@@ -481,6 +491,8 @@ export const VALIDATION_TXT = {
     BAFFLE_REFRACTORY_HIGH: (v) => `Baffle ${v.height} cm + refractory ${v.refractory} cm do not fit under the top.`,
     SECONDARY_CHANNEL_WIDE: (v) => `Secondary channel ${v.width} cm is too wide for firebox ${v.innerW} cm.`,
     AIRWASH_CHANNEL_WIDE: (v) => `Air-wash channel ${v.width} cm + door ${v.door} cm do not fit the front.`,
+    AIRWASH_HITS_SHELF: (v) => `Door ${v.door} cm: too little room above it, the air-wash shroud and axle do not fit under the smoke shelf. The air-wash cannot be built like this: try a lower door.`,
+    AIRWASH_HITS_BAFFLE: (v) => `Door ${v.door} cm: the air-wash shroud runs into the baffle or the plate above it. The air-wash cannot be built like this: try a taller door.`,
     GAS_HOOD_TIGHT: (v) => `Smoke hood is too tight (${v.depth} cm) — gases cannot pass the channel.`,
     REAR_OUTLET_NO_ROOM: (v) => `Rear outlet does not fit: ${v.height} cm body is too low between baffle and top (need ≥${v.need} cm). Keep the top outlet.`,
     CONNECTOR_LONG: (v) => `Horizontal connector ${v.length} cm is longer than the practical recommendation of ~${CONNECTOR_MAX_CM} cm: weaker draft, more soot. Clearances to combustibles — follow the current fire and building codes.`,
@@ -511,14 +523,14 @@ export const OUTLET_TXT = {
 export const TOUR = {
   uk: [
     '<b>Бафль</b> — подовжує шлях газів, піднімає догорання. Контролюй висоту/кут/зазор.',
-    '<b>Air-wash</b> — щілина над склом + приток. Вузька щілина + сильний вогонь = кіптява.',
+    '<b>Air-wash</b> (лише для дверцят зі склом) — щілина над склом + приток. Вузька щілина + сильний вогонь = кіптява.',
     '<b>Режими</b> — пресет повітря і полум\'я. Розрахунок (модельна оцінка) враховує площі каналів і підігрів.',
     '<b>Креслення</b> — front/side/top з SVG-розмірами. Камера фіксується.',
     '<b>Експорт</b> - GLTF/STL: 3D-модель для перегляду й обміну (у файлі немає нотатки безпеки); для виробництва - креслення SVG, DXF і BOM (оцінка, а не проєкт, експертиза чи сертифікація); JSON - для обміну конфігом.',
   ],
   en: [
     '<b>Baffle</b> — lengthens gas path, boosts afterburning. Tune height/angle/gap.',
-    '<b>Air-wash</b> — slot above glass + intake. Narrow slot + strong fire = soot.',
+    '<b>Air-wash</b> (doors with glass only) — slot above glass + intake. Narrow slot + strong fire = soot.',
     '<b>Modes</b> — air & flame presets. The calculation (a model estimate) accounts for opening areas and preheat.',
     '<b>Drawings</b> — front/side/top with SVG dimensions. Camera is locked.',
     '<b>Export</b> - GLTF/STL: a 3D model for viewing and sharing (the file carries no safety note); for fabrication use the SVG drawing, DXF and BOM (an estimate, not a design, expert review or certification); JSON for sharing configs.',
