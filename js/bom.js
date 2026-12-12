@@ -2,7 +2,7 @@
 // Розміри деталей рахуються за тими ж формулами, що й у stove-builder.js,
 // щоб специфікація збігалася з 3D-моделлю 1:1.
 import { PhysicsModel } from './physics-model.js';
-import { doorOpening, DOOR_OVERLAP_CM, rearOutletLayout, cleanoutPortLayout, primaryOvalLayout, bottomIntakeGeometry, secondaryDamperLayout, secondaryRiserLayout, airWashLayout, hasDoorGlass, doorGlassSize, smokeHoodY, secondaryHolePattern, baffleAngleSizeCm, INTAKE_MIN_STOP_PCT, LEG_SIZE_CM } from './config.js';
+import { doorOpening, DOOR_OVERLAP_CM, rearOutletLayout, cleanoutPortLayout, primaryOvalLayout, bottomIntakeGeometry, secondaryDamperLayout, secondaryRiserLayout, airWashLayout, AIR_WASH_BEND_R_CM, AIR_WASH_RIB_H_CM, hasDoorGlass, doorGlassSize, smokeHoodY, secondaryHolePattern, baffleAngleSizeCm, INTAKE_MIN_STOP_PCT, LEG_SIZE_CM } from './config.js';
 import {
   ISO2768_M, ISO13920_B, tolFor, steelStrain, stainlessStrain, fireclayStrain,
   DESIGN_TEMP_C, FIT_MM, gapPerSideMm, filletA, stitch, weldSymbolSVG, ceilTo,
@@ -39,8 +39,8 @@ const NAME_EN = {
   'Тепловий екран — задній': 'Heat shield — rear', 'Тепловий екран — бічні (Л/П)': 'Heat shield — sides (L/R)',
   'Primary — 2 овальні отвори + заслінка': 'Primary — 2 oval holes + gate',
   'Secondary труба впоперек (SS)': 'Secondary cross tube (SS)',
-  'Air-wash кожух — верх': 'Air-wash shroud — top', 'Air-wash кожух — стінка з боку вогню': 'Air-wash shroud — fire-side wall',
-  'Air-wash кожух — боки (Л/П)': 'Air-wash shroud — sides (L/R)', 'Air-wash заслінка (флоп)': 'Air-wash flap',
+  'Air-wash козирок (гнутий)': 'Air-wash hood (bent)',
+  'Air-wash козирок — боковинки (Л/П)': 'Air-wash hood — side plates (L/R)', 'Air-wash заслінка (флоп)': 'Air-wash flap',
   'Напрямні primary-заслінки (Л/П)': 'Primary gate guides (L/R)', 'Упор primary-заслінки (нижній)': 'Primary gate bottom stop',
   'Air-wash ручка заслінки': 'Air-wash damper handle', 'Вісь air-wash заслінки (пруток Ø8)': 'Air-wash damper axle (Ø8 rod)',
   'Уголки бафля (Л/П, 2 шт)': 'Baffle angle supports (L/R, 2 pcs)',
@@ -177,17 +177,17 @@ export function buildWeldPlan(cfg) {
   own('Димова полиця', shelf.weldMm / 10);
   own('Задня перепускна стінка', rear.weldMm / 10);
   add({ key: 'gasPath', type: 'fillet', a: 3, stitch: shelf, lengthCm: (shelf.weldMm + rear.weldMm) / 10 });
-  // W11 — повітряні канали (secondary стояки, air-wash кожух) — суцільно, герметично
+  // W11 — повітряні канали (secondary стояки, air-wash козирок) — суцільно, герметично
   const riserL = secondaryRiserLayout(cfg).lenCm;
   const wash = airWashLayout(cfg, cfg.materials.steelThicknessMm / 10);
-  const washTopSeams = wash ? wash.topWCm + wash.backWCm : 0;                  // верх ↔ передня панель, верх ↔ стінка з боку вогню
-  const washSideSeams = wash ? 2 * (wash.plateDepthCm + 2 * wash.shroudH) : 0; // кожен бік: з верхом, стінкою й передньою панеллю
+  const washShelfSeam = wash ? wash.hoodWCm : 0;                             // край полиці козирка ↔ передня панель над щілиною
+  const washSideSeams = wash ? 2 * (wash.sideWCm + 2 * wash.sideHCm) : 0;    // кожна боковинка: ↔ полиця, ↔ стінка козирка, ↔ передня панель
   own('Secondary стояки (Л/П)', 2 * riserL);
-  if (wash) { // дверцята без скла: швів кожуха немає
-    own('Air-wash кожух — верх', washTopSeams);
-    own('Air-wash кожух — боки (Л/П)', washSideSeams);
+  if (wash) { // дверцята без скла: швів козирка немає
+    own('Air-wash козирок (гнутий)', washShelfSeam);
+    own('Air-wash козирок — боковинки (Л/П)', washSideSeams);
   }
-  add({ key: 'airDucts', type: 'fillet', a: 3, lengthCm: 2 * 2 * riserL + washTopSeams + washSideSeams });
+  add({ key: 'airDucts', type: 'fillet', a: 3, lengthCm: 2 * 2 * riserL + washShelfSeam + washSideSeams });
   // W12 — люк чистки ↔ корпус, кругом
   own('Люк чистки + кришка', Math.PI * 8.2);
   add({ key: 'cleanout', type: 'fillet', a: 3, allAround: true, lengthCm: Math.PI * 8.2 });
@@ -279,7 +279,7 @@ export function buildBOM(cfg, physicsResult = null, lang = 'uk') {
   // швів (weldPlan.byPart за укр. назвою) — раніше тут був хардкод "повний
   // периметр панелі", що для спільних ребер рахував кожен шов двічі (2.1×).
   // flat (останній параметр, за замовчуванням false): розгортка з листа - плоска заготовка, яку ріжуть лазером чи
-  // плазмою з листа, а потім гнуть або вальцюють (кожух air-wash, стояки, коміри). Тип kind лишається 'tube' (у CSV
+  // плазмою з листа, а потім гнуть або вальцюють (стояки, коміри). Тип kind лишається 'tube' (у CSV
   // «розгортка»). Труби (димохід, горизонтальні ділянки, flue bell, труби вторинного й третинного повітря) і профільні
   // труби купують готовими (рішення власника), тож flat НЕ мають, як і прутки (kind 'bar'): з листа їх не ріжуть.
   const add = (name, qty, wCm, hCm, tCm, mat, note = '', kind = 'sheet', ownWeldCm = 0, flat = false) => {
@@ -473,29 +473,40 @@ export function buildBOM(cfg, physicsResult = null, lang = 'uk') {
   if (cfg.combustion && cfg.combustion.catalyst && cfg.combustion.catalyst.enabled) {
     add('Каталітичний стільник', 1, cfg.chimney.diameterCm, cfg.chimney.diameterCm, 2.5, 'каталізатор', '', 'purchased');
   }
-  // Air-wash: щілина в панелі над дверцятами, короб за нею (верх, стінка з боку вогню, боки), заслінка на осі, упорні
+  // Air-wash: щілина в панелі над дверцятами, за нею гнутий козирок (одна деталь) з боковинками, заслінка на осі, упорні
   // кільця й ручка. Дверцята без скла: жодної з цих деталей та отворів немає.
   const wash = airWashLayout(cfg, steelCm);
   if (wash) {
     const longFlap = wash.flapWCm > 40;
-    const washWarn = (wash.underShelf ? '' : lang === 'en' ? '; note: too little room above the door, the shroud runs into the smoke shelf' : '; увага: над дверцятами замало місця, короб заходить у димову полицю')
+    const washWarn = (wash.underShelf ? '' : lang === 'en' ? '; note: too little room above the door, the hood runs into the smoke shelf' : '; увага: над дверцятами замало місця, козирок заходить у димову полицю')
       + (wash.aboveDoorOk ? '' : lang === 'en' ? '; note: the slot does not fit above the door' : '; увага: щілина не вміщується над дверцятами');
-    add('Air-wash кожух — верх', 1, wash.topWCm, wash.plateDepthCm, wash.wallTCm, 'сталь 3 мм', (lang === 'en' ? 'air enters through the slot in the front panel above the door' : 'вхід повітря - щілина в передній панелі над дверцятами') + washWarn);
-    add('Air-wash кожух — стінка з боку вогню', 1, wash.backWCm, wash.shroudH, wash.wallTCm, 'сталь 3 мм');
-    const washSideP = add('Air-wash кожух — боки (Л/П)', 2, wash.plateDepthCm, wash.shroudH, wash.wallTCm, 'сталь 3 мм');
+    // Числа нотаток - мм із розкладки (config.js); в українському тексті десяткова кома.
+    const mmTxt = (cm) => String(round(cm * 10, 1)).replace('.', lang === 'en' ? '.' : ',');
+    const bendR = mmTxt(AIR_WASH_BEND_R_CM), reach = mmTxt(wash.hoodOutCm), bendAt = mmTxt(wash.hoodBendCm), holeD = mmTxt(wash.holeRCm * 2);
+    const maxDeg = Math.round(wash.flapMaxDeg), ribH = mmTxt(AIR_WASH_RIB_H_CM), ribAt = Math.ceil(wash.ribFromEdgeCm * 10 - 1e-6);
+    const hoodP = add('Air-wash козирок (гнутий)', 1, wash.hoodWCm, wash.hoodFlatCm, wash.wallTCm, 'сталь 3 мм', (lang === 'en'
+      ? `one 90° bend, inner radius ${bendR} mm, reach ${reach} mm from the front panel; bend line (layer MARK in the DXF) ${bendAt} mm from the edge welded to the panel above the slot, the wall hangs down; the height is the developed length - check it on your press brake`
+      : `один згин 90°, внутрішній радіус ${bendR} мм, виступ ${reach} мм від передньої панелі; лінія згину (шар MARK у DXF) за ${bendAt} мм від краю, який приварюється до панелі над щілиною, стінка йде вниз; висота заготовки - розгортка, перевірити під свій листогиб`) + washWarn);
+    const washSideP = add('Air-wash козирок — боковинки (Л/П)', 2, wash.sideWCm, wash.sideHCm, wash.wallTCm, 'сталь 3 мм', lang === 'en'
+      ? `inside the hood profile, front edge against the front panel; hole D${holeD} for the axle; chamfer the corner at the bend by ${bendR} mm (inner bend radius)`
+      : `усередині профілю козирка, передньою кромкою до передньої панелі; отвір Ø${holeD} під вісь; кут біля згину зняти фаскою ${bendR} мм (внутрішній радіус згину)`);
     add('Air-wash заслінка (флоп)', 1, wash.flapWCm, wash.flapHCm, wash.wallTCm, 'сталь 3 мм',
-      (lang === 'en' ? 'weld the top edge to the axle; closed it covers the slot, turning the axle swings it back' : 'приварити верхнім краєм до осі; закрита - перекриває щілину, поворот осі відводить назад')
-      + (!longFlap ? '' : lang === 'en' ? '; long strip: add a stiffening flange or make two sections' : '; довга смуга: ребро жорсткості (відбортовка) або дві секції'));
-    add('Вісь air-wash заслінки (пруток Ø8)', 1, wash.rodLenCm, wash.rodDCm, wash.rodDCm, 'сталь', lang === 'en' ? 'through the shroud sides and both side panels' : 'крізь боки кожуха й обидві боковини печі', 'bar');
+      (lang === 'en' ? `weld the top edge to the axle; closed it covers the slot, turning the axle swings it back until it rests on the hood wall (about ${maxDeg}°)` : `приварити верхнім краєм до осі; закрита - перекриває щілину, поворот осі відводить назад до упору в стінку козирка (≈${maxDeg}°)`)
+      + (!longFlap ? '' : lang === 'en'
+        ? `; long strip: an edge flange does not fit here; for stiffness add a strip up to ${ribH} mm high on the firebox face, no closer than ${ribAt} mm to the bottom edge, or make two sections`
+        : `; довга смуга: відбортовка краю тут не вміщується; для жорсткості - смужка до ${ribH} мм заввишки на грані з боку топки, не ближче ${ribAt} мм до нижнього краю, або дві секції`));
+    add('Вісь air-wash заслінки (пруток Ø8)', 1, wash.rodLenCm, wash.rodDCm, wash.rodDCm, 'сталь', lang === 'en' ? 'through the hood side plates and both side panels' : 'крізь боковинки козирка й обидві боковини печі', 'bar');
     const playMm = round(wash.collarPlayCm * 10, 1), boreMm = round(wash.rodDCm * 10, 0), odMm = round(wash.collarODCm * 10, 0), collarMm = round(wash.collarWCm * 10, 0);
     add('Air-wash упорні кільця осі', 2, wash.collarODCm, wash.collarODCm, wash.collarWCm, 'сталь', lang === 'en'
-      ? `bore D${boreMm}, outer D${odMm}, width ${collarMm} mm, set screw; inside the shroud between the flap ends and the shroud sides, play ${playMm} mm per side`
-      : `отвір Ø${boreMm}, зовні Ø${odMm}, ширина ${collarMm} мм, зі стопорним гвинтом; усередині кожуха між торцями заслінки й боками, люфт ${String(playMm).replace('.', ',')} мм з боку`, 'purchased');
+      ? `bore D${boreMm}, outer D${odMm}, width ${collarMm} mm, set screw; inside the hood between the flap ends and the side plates, play ${playMm} mm per side`
+      : `отвір Ø${boreMm}, зовні Ø${odMm}, ширина ${collarMm} мм, зі стопорним гвинтом; усередині козирка між торцями заслінки й боковинками, люфт ${String(playMm).replace('.', ',')} мм з боку`, 'purchased');
     add('Air-wash ручка заслінки', 1, 6, 3, 0.8, 'сталь', lang === 'en' ? 'on the right end of the axle, lever pointing back; a spring washer holds the position' : 'на правому кінці осі, важіль назад; пружинна шайба тримає положення', 'bar');
-    // Отвори під це в листових деталях: щілина над дверцятами та вісь крізь боковини й боки кожуха.
+    // Отвори й лінії під це в листових деталях: щілина над дверцятами, вісь крізь боковини печі й боковинки козирка,
+    // лінія згину козирка (шар MARK, не отвір) за hoodBendCm від краю заготовки, що приварюється до панелі.
     overDoorP.features.push({ key: 'airWashSlot', type: 'rect', cxMm: mm3(overDoorP.wCm / 2), cyMm: mm3(wash.slotYCm - openingTop), wMm: mm3(wash.slotWCm), hMm: mm3(wash.slotHCm) });
     sideP.features.push({ key: 'airWashRod', type: 'circle', cxMm: mm3(steelCm + wash.rodBackCm), cyMm: mm3(wash.rodYCm), rMm: mm3(wash.holeRCm) });
-    washSideP.features.push({ key: 'airWashRod', type: 'circle', cxMm: mm3(wash.rodBackCm), cyMm: mm3(wash.rodYCm - wash.slitY), rMm: mm3(wash.holeRCm) });
+    washSideP.features.push({ key: 'airWashRod', type: 'circle', cxMm: mm3(wash.rodBackCm), cyMm: mm3(wash.rodYCm - wash.hoodBottomY), rMm: mm3(wash.holeRCm) });
+    hoodP.features.push({ key: 'airWashBend', type: 'line', x1Mm: 0, y1Mm: mm3(wash.hoodBendCm), x2Mm: mm3(hoodP.wCm), y2Mm: mm3(wash.hoodBendCm) });
   }
   // Шамот + ізоляція
   const cw = Math.max(10, w - steelCm * 2);
@@ -646,7 +657,8 @@ export function bomToCsv(bom, lang = 'uk') {
 // DXF R12 ASCII для лазерного/плазмового різу: листові сталеві деталі (kind sheet) і розгортки з листа (kind tube з
 // прапорцем flat у add()), розкладені js/cutlayout.js по листах 1250x2500 мм (окремі аркуші за товщиною). Одиниці -
 // міліметри. Сутності: LINE, CIRCLE, TEXT.
-// Шари: CUT (контури), HOLE (отвори), MARK (номери деталей = перший стовпчик BOM, службові рядки INFO/WARN), SHEET
+// Шари: CUT (контури), HOLE (отвори), MARK (номери деталей = перший стовпчик BOM, лінії згину - features type 'line',
+// їх позначають, а не ріжуть, і службові рядки INFO/WARN), SHEET
 // (контур аркуша), NOTE (затверджена нотатка безпеки з js/safety.js). Нотатка: коментар групи 999 ПЕРШИМ рядком файлу
 // і окремий TEXT на шарі NOTE поза листами (y < 0). Кирилиці в DXF немає навмисно: R12 не знає UTF-8, а кодової
 // сторінки у файлі немає. Параметр lang на DXF не впливає (завжди англійський BOM). Без компенсації різу й підводів.
@@ -675,6 +687,7 @@ export function buildDXFExport(cfg, opts = {}) {
   const note = safetyDxfNote();
   text(20, -30, 10, note, 'NOTE');
   const service = [`INFO UNITS MM. SHEET ${lenMm}X${widMm}. MARGIN ${marginMm} GAP ${gapMm}. NO KERF COMPENSATION, NO LEAD-INS. NUMBERS = BOM NO. SIMPLE SHELF LAYOUT, NOT OPTIMISED.`];
+  if (layout.sheets.some((s) => s.placements.some((p) => p.features.some((f) => f.type === 'line')))) service.push('INFO A LINE ON LAYER MARK IS A BEND LINE: MARK IT, DO NOT CUT.');
   for (const w of layout.warnings) service.push(w.text);
   // У DXF лише ASCII: знаки з назв замінюємо на читані, інакше dxfAscii лишив би пробіл («Ø17.5» -> «17.5», «50×50» -> «50 50»).
   const asciiName = (s) => s.replace(/Ø/g, 'D').replace(/×/g, 'x').replace(/°/g, ' deg').replace(/[—–]/g, '-');
@@ -688,7 +701,8 @@ export function buildDXFExport(cfg, opts = {}) {
     text(s.x0, s.hMm + 20, 20, `SHEET ${s.index} T${s.tMm} MM ${s.wMm}X${s.hMm} PARTS ${s.placements.length}`, 'SHEET');
     for (const p of s.placements) {
       for (const hf of p.features) {
-        if (hf.type === 'circle') circle('HOLE', hf.cx, hf.cy, hf.r);
+        if (hf.type === 'line') line('MARK', hf.x1, hf.y1, hf.x2, hf.y2); // лінія згину: гравірувати, не різати
+        else if (hf.type === 'circle') circle('HOLE', hf.cx, hf.cy, hf.r);
         else if (hf.type === 'rect') rect('HOLE', hf.cx - hf.w / 2, hf.cy - hf.h / 2, hf.cx + hf.w / 2, hf.cy + hf.h / 2);
         else {
           const pts = Array.from({ length: ELLIPSE_SEGMENTS }, (_, k) => {

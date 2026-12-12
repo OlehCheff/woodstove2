@@ -29,8 +29,10 @@ function featureBox(f) {
   return { x0: f.cxMm - f.wMm / 2, x1: f.cxMm + f.wMm / 2, y0: f.cyMm - f.hMm / 2, y1: f.cyMm + f.hMm / 2 };
 }
 
-// Поворот на 90 градусів за годинниковою стрілкою (не дзеркало): u' = v, v' = W - u.
+// Поворот на 90 градусів за годинниковою стрілкою (не дзеркало): u' = v, v' = W - u. Лінія (type 'line', кінці
+// x1Mm/y1Mm - x2Mm/y2Mm) повертається обома кінцями.
 function rotateFeature(f, wMm) {
+  if (f.type === 'line') return { key: f.key, type: f.type, x1Mm: f.y1Mm, y1Mm: wMm - f.x1Mm, x2Mm: f.y2Mm, y2Mm: wMm - f.x2Mm };
   const out = { key: f.key, type: f.type, cxMm: f.cyMm, cyMm: wMm - f.cxMm };
   if (f.type === 'circle') out.rMm = f.rMm;
   else if (f.type === 'ellipse') { out.rxMm = f.ryMm; out.ryMm = f.rxMm; } else { out.wMm = f.hMm; out.hMm = f.wMm; }
@@ -39,8 +41,10 @@ function rotateFeature(f, wMm) {
 
 // Перевірка отворів однієї деталі (у її системі координат). Отвір, що не
 // вміщується чи перекриває інший, не ріжеться й не зсувається: лише попередження.
+// Лінії (type 'line': лінія згину) - не отвори, а розмітка: не перевіряються й не відсіюються.
 function acceptFeatures(part, wMm, hMm, warnings) {
-  const list = (part.features || []).slice()
+  const lines = (part.features || []).filter((f) => f.type === 'line');
+  const list = (part.features || []).filter((f) => f.type !== 'line')
     .sort((a, b) => (FEATURE_PRIORITY[a.key] ?? 9) - (FEATURE_PRIORITY[b.key] ?? 9));
   const kept = [];
   for (const f of list) {
@@ -60,7 +64,7 @@ function acceptFeatures(part, wMm, hMm, warnings) {
     }
     kept.push(f);
   }
-  return kept;
+  return kept.concat(lines);
 }
 
 function reasonOf(p) {
@@ -145,11 +149,18 @@ function layoutWith(parts, opts, orient) {
       // Верхній відступ мітки 4 мм; на вузькій смузі (коміри заввишки 7..10 мм) він дорівнює половині вільного місця, щоб напис
       // не сидів на нижньому контурі (для деталей, вищих за markH + 8 мм, відступ 4 мм, як було).
       const markGap = Math.min(4, (it.H - markH) / 2);
+      // Повернута деталь із лінією згину: вертикальна лінія не має проходити крізь напис, тож мітка йде праворуч від неї
+      // (якщо там вистачає місця).
+      let markXLocal = markInset;
+      for (const f of it.features) {
+        if (f.type === 'line' && f.x1Mm === f.x2Mm && f.x1Mm > markXLocal - 1 && f.x1Mm < markXLocal + textW + 1 && f.x1Mm + 2 + textW <= it.W - 0.5) markXLocal = f.x1Mm + 2;
+      }
       sheet.placements.push({
         no: it.no, copy: it.copy, qty: it.qty, label: it.label, name: it.name, tMm: it.tMm,
         xMm: round(px), yMm: round(py), wMm: it.W, hMm: it.H, rotated: it.rotated,
-        markX: round(px + markInset), markY: round(py + it.H - markGap - markH), markH,
+        markX: round(px + markXLocal), markY: round(py + it.H - markGap - markH), markH,
         features: it.features.map((f) => {
+          if (f.type === 'line') return { key: f.key, type: f.type, x1: round(px + f.x1Mm), y1: round(py + f.y1Mm), x2: round(px + f.x2Mm), y2: round(py + f.y2Mm) };
           const o = { key: f.key, type: f.type, cx: round(px + f.cxMm), cy: round(py + f.cyMm) };
           if (f.type === 'circle') o.r = round(f.rMm);
           else if (f.type === 'ellipse') { o.rx = round(f.rxMm); o.ry = round(f.ryMm); } else { o.w = round(f.wMm); o.h = round(f.hMm); }

@@ -340,23 +340,25 @@ export function buildStove(cfg, cache = new Map()) {
   }
   tertiary.visible = Boolean(tert.enabled); airSystems.add(tertiary);
 
-  // ---- AIR-WASH: щілина в панелі над дверцятами + кожух + заслінка на осі крізь боковини + ручка праворуч ----
+  // ---- AIR-WASH: щілина в панелі над дверцятами + козирок + заслінка на осі крізь боковини + ручка праворуч ----
   // Дверцята без скла: wash = null, групи air-wash немає взагалі.
   const wash = airWashLayout(cfg, steelT);
   if (wash) {
     const airWash = new THREE.Group(); airWash.name = 'airWashChannel';
-    const { slitY, shroudH, depthCm: washDepth, wallTCm: washT, topWCm, backWCm, plateDepthCm, slotWCm, slotHCm, slotYCm, rodYCm, rodDCm, rodBackCm, rodLenCm, rodCenterXCm, handleXCm, flapWCm, flapHCm } = wash;
-    const washZ = d / 2 - steelT; // внутрішня грань передньої панелі: вона ж передня стінка короба
-    // кожух: верх + стінка з боку вогню + боки (короб, відкритий донизу). Реалістична
-    // сталь (P6) — короб видно крізь скло дверцят, схемний колір лишається
+    const { wallTCm: washT, hoodWCm, hoodOutCm, hoodBottomY, hoodInnerTopY, sideWCm, sideHCm, slotWCm, slotHCm, slotYCm, rodYCm, rodDCm, rodBackCm, rodLenCm, rodCenterXCm, handleXCm, flapWCm, flapHCm, flapMaxDeg } = wash;
+    const washZ = d / 2 - steelT; // внутрішня грань передньої панелі
+    // козирок: одна гнута деталь - полиця від панелі вглиб топки й стінка вниз (без нижньої губи); боковинки з отвором
+    // під вісь - усередині профілю. Реалістична сталь (P6): козирок видно крізь скло дверцят, схемний колір лишається
     // лише на зовнішній ручці нижче.
-    const shroudTop = plate(topWCm, washT, plateDepthCm, innerSteelM);
-    shroudTop.position.set(0, slitY + shroudH, washZ - plateDepthCm / 2); airWash.add(shroudTop);
-    const shroudBack = plate(backWCm, shroudH, washT, innerSteelM);
-    shroudBack.position.set(0, slitY + shroudH / 2, washZ - washDepth - washT / 2); airWash.add(shroudBack);
+    const hood = new THREE.Group(); hood.name = 'airWashHood';
+    const shelf = plate(hoodWCm, washT, hoodOutCm, innerSteelM);
+    shelf.position.set(0, hoodInnerTopY + washT / 2, washZ - hoodOutCm / 2); shelf.name = 'airWashHoodShelf'; hood.add(shelf);
+    const wall = plate(hoodWCm, hoodInnerTopY - hoodBottomY, washT, innerSteelM);
+    wall.position.set(0, (hoodInnerTopY + hoodBottomY) / 2, washZ - hoodOutCm + washT / 2); wall.name = 'airWashHoodWall'; hood.add(wall);
+    airWash.add(hood);
     for (const s of [-1, 1]) {
-      const side = plate(washT, shroudH, plateDepthCm, innerSteelM);
-      side.position.set(s * (topWCm - washT) / 2, slitY + shroudH / 2, washZ - plateDepthCm / 2); airWash.add(side);
+      const side = plate(washT, sideHCm, sideWCm, innerSteelM);
+      side.position.set(s * (hoodWCm - washT) / 2, hoodBottomY + sideHCm / 2, washZ - sideWCm / 2); side.name = 'airWashHoodSide'; airWash.add(side);
     }
     // вхідна щілина в передній панелі над дверцятами
     const slot = plate(slotWCm, slotHCm, steelT + 0.02, holeM);
@@ -368,18 +370,19 @@ export function buildStove(cfg, cache = new Map()) {
       const edgeV = plate(0.2, slotHCm, 0.1, stainlessM);
       edgeV.position.set(k * (slotWCm / 2 + 0.1), slotYCm, d / 2 + 0.05); airWash.add(edgeV);
     }
-    // вісь крізь боки кожуха й боковини печі; на ній приварена заслінка: звисає - щілина закрита, поворот відводить назад
+    // вісь крізь боковинки козирка й боковини печі; на ній приварена заслінка: звисає - щілина закрита, поворот відводить
+    // назад, доки не впреться в стінку козирка (flapMaxDeg - це 100 % повзунка)
     const rodZ = washZ - rodBackCm;
     const awRod = new THREE.Mesh(new THREE.CylinderGeometry(rodDCm / 2, rodDCm / 2, rodLenCm, 12), ductM);
     awRod.rotation.z = Math.PI / 2;
     awRod.position.set(rodCenterXCm, rodYCm, rodZ); awRod.name = 'airWashRod'; airWash.add(awRod);
-    // два упорні кільця зі стопорним гвинтом між торцями заслінки й боками короба: вісь не ковзає вбік
+    // два упорні кільця зі стопорним гвинтом між торцями заслінки й боковинками козирка: вісь не ковзає вбік
     for (const s of [-1, 1]) {
       const collar = new THREE.Mesh(new THREE.CylinderGeometry(wash.collarODCm / 2, wash.collarODCm / 2, wash.collarWCm, 16), stainlessM);
       collar.rotation.z = Math.PI / 2;
       collar.position.set(s * wash.collarXCm, rodYCm, rodZ); collar.name = 'airWashCollar'; airWash.add(collar);
     }
-    const flapAngle = clamp(cfg.airWash.intakePct / 100, 0, 1) * (Math.PI / 2);
+    const flapAngle = clamp(cfg.airWash.intakePct / 100, 0, 1) * flapMaxDeg * (Math.PI / 180);
     const flapPivot = new THREE.Group(); flapPivot.name = 'airWashFlapPivot';
     flapPivot.position.set(0, rodYCm, rodZ); flapPivot.rotation.x = flapAngle; airWash.add(flapPivot);
     const flap = plate(flapWCm, flapHCm, washT, innerSteelM);
@@ -446,7 +449,7 @@ export function buildStove(cfg, cache = new Map()) {
   addFlow(V(0, secTubeY - tubeR, secTubeZ), V(0, -1, 0), Math.max(4, (secTubeY - primaryY) * 0.3), 0xf97316);
   // AIR-WASH (блакитний): щілина → вниз по склу → під дрова
   if (wash) {
-    addFlow(V(0, wash.slitY - 2, d / 2 + 3), V(0, -1, 0), Math.max(10, doorHc * 0.7), 0x38bdf8);
+    addFlow(V(0, wash.hoodBottomY - 2, d / 2 + 3), V(0, -1, 0), Math.max(10, doorHc * 0.7), 0x38bdf8);
     addFlow(V(0, primaryY + 2, d / 2 + 1), V(0, 0, -1), Math.max(8, d * 0.3), 0x38bdf8);
   }
   // ГАРЯЧІ ГАЗИ: вгору над бафлем → назад → в димохід
@@ -463,7 +466,7 @@ export function buildStove(cfg, cache = new Map()) {
   // Шляхи для анімації повітря (аеродинаміка). Кожен — полілінія точок.
   const flowPaths = [
     { color: 0x4f8cff, pts: [V(0, primaryY, d / 2 + 5), V(0, primaryY, d * 0.1), V(0, (primaryY + baffleY) / 2, d * 0.05)] },
-    ...(wash ? [{ color: 0x38bdf8, pts: [V(0, wash.slitY + 2, d / 2 - 1), V(0, wash.slitY, d / 2 + 0.5), V(0, primaryY + 2, d / 2 + 1), V(0, primaryY + 3, d * 0.15)] }] : []),
+    ...(wash ? [{ color: 0x38bdf8, pts: [V(0, wash.hoodBottomY + 2, d / 2 - 1), V(0, wash.hoodBottomY, d / 2 + 0.5), V(0, primaryY + 2, d / 2 + 1), V(0, primaryY + 3, d * 0.15)] }] : []),
     // Шлях secondary починається на фасаді внизу — там, де повзун, — і лише
     // потім іде каналом назад до стояків. Без каналу починається на стояку.
     { color: 0x22c55e, pts: [...(intake.buildable ? [V(0, intakeY, d / 2 + 5), V(-intake.riserX, intakeY, riserZ)] : []), V(-riserX, riserY0 + 1, riserZ), V(-riserX, secTubeY - 1, riserZ), V(0, secTubeY, secTubeZ), V(0, secTubeY - 3, secTubeZ)] },

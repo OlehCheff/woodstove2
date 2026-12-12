@@ -1177,7 +1177,7 @@ function bindUI() {
   document.getElementById('aeroFlow').addEventListener('change', (e) => {
     config.flow.aero = e.target.checked; saveConfig(config);
   });
-  // Скло в дверцятах: без нього зникають щілина, кожух, заслінка, вісь і отвори air-wash, тож 3D і фізику перебудовуємо.
+  // Скло в дверцятах: без нього зникають щілина, козирок, заслінка, вісь і отвори air-wash, тож 3D і фізику перебудовуємо.
   document.getElementById('doorGlass').addEventListener('change', (e) => {
     config.door.glass = e.target.checked; saveConfig(config);
     syncUI(); cache.clear(); rebuildStove(); renderPhysics();
